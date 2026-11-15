@@ -6,6 +6,7 @@ use App\Jobs\EvaluateChallengesJob;
 use App\Jobs\ProcessMatchNotification;
 use App\Models\DotaMatch;
 use App\Models\Member;
+use App\Services\DailyChallenge\ChallengeDayReviewState;
 use App\Services\MatchIngestion\IngestResult;
 use App\Services\MatchIngestion\MatchIngestService;
 use App\Services\OpenDota\OpenDotaClient;
@@ -89,6 +90,12 @@ class CheckMatchesCommand extends Command
         $candidates = $ingest->discover($members, $matchToCheck, fn (string $message) => $this->warn($message));
 
         $processedCount = 0;
+        $reviewState = app(ChallengeDayReviewState::class);
+
+        // A match stored long after it ended (OpenDota Ingest lag or outage) gets a Late
+        // notification; one that ended more than notify_within_hours ago gets none.
+        $lateAfter = now()->subMinutes((int) config('dota.late_notification.after_minutes', 60));
+        $notifyWithin = now()->subHours((int) config('dota.backfill.notify_within_hours', 24));
 
         foreach ($candidates as $matchId => $candidate) {
             $result = $ingest->ingest($candidate, $members, 'opendota');
@@ -109,14 +116,28 @@ class CheckMatchesCommand extends Command
                 continue;
             }
 
-            $this->line("Match {$matchId} stored");
-
             $dotaMatch = $result->match;
+            $finishedAt = $dotaMatch->finished_at ?? $dotaMatch->match_timestamp;
+            $isLate = $finishedAt !== null && $finishedAt->lt($lateAfter);
 
-            $ingest->dispatchSafely('ProcessMatchNotification', $matchId, fn () => ProcessMatchNotification::dispatch($dotaMatch));
-            $ingest->dispatchSafely('EvaluateChallengesJob', $matchId, fn () => EvaluateChallengesJob::dispatch($dotaMatch));
+            if ($isLate && $finishedAt->lt($notifyWithin)) {
+                // Too old to notify (e.g. after a long OpenDota outage): store silently,
+                // with no Parse / AI analysis, same as matches:backfill.
+                if ($dotaMatch->parse_status === 'pending') {
+                    $dotaMatch->update(['parse_status' => 'skipped']);
+                }
 
-            $processedCount++;
+                $this->line("Match {$matchId} stored silently (ended more than 24 h ago)");
+            } else {
+                $this->line($isLate ? "Match {$matchId} stored, late notification" : "Match {$matchId} stored");
+                $ingest->dispatchSafely('ProcessMatchNotification', $matchId, fn () => ProcessMatchNotification::dispatch($dotaMatch, $isLate));
+                $processedCount++;
+            }
+
+            // Late matches only count toward challenges of days not yet reviewed.
+            if (! $isLate || ! $reviewState->isReviewed($finishedAt)) {
+                $ingest->dispatchSafely('EvaluateChallengesJob', $matchId, fn () => EvaluateChallengesJob::dispatch($dotaMatch));
+            }
         }
 
         if ($processedCount > 0) {

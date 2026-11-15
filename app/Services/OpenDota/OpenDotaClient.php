@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\Http;
  * Every response refreshes the quota counters from the X-Rate-Limit-Remaining-*
  * headers and feeds a circuit breaker persisted in provider_circuits:
  *  - 429, or remaining-day <= 0: open until the next daily reset
- *    (a 429 whose headers still show daily quota left is a per-minute limit: open 60 s)
+ *    (a 429 saying "minute rate limit", or whose headers still show daily quota left,
+ *    is a per-minute limit: open 60 s)
  *  - remaining-minute <= 0: open 60 s
  *  - 3 consecutive 5xx / timeouts: open 5 min
  * While the circuit is open no request is sent at all.
@@ -123,6 +124,7 @@ class OpenDotaClient
             $status,
             $this->headerInt($response, 'X-Rate-Limit-Remaining-Day'),
             $this->headerInt($response, 'X-Rate-Limit-Remaining-Minute'),
+            $status === 429 ? $response->body() : null,
         );
 
         $data = null;
@@ -152,8 +154,9 @@ class OpenDotaClient
 
     /**
      * Update quota counters and breaker state. A null status means timeout / connection error.
+     * $body is only passed for 429s, to tell a per-minute limit from the daily one.
      */
-    protected function recordOutcome(?int $status, ?int $remainingDay, ?int $remainingMinute): void
+    protected function recordOutcome(?int $status, ?int $remainingDay, ?int $remainingMinute, ?string $body = null): void
     {
         $failed = false;
 
@@ -183,7 +186,12 @@ class OpenDotaClient
                 $circuit->consecutive_failures = 0;
 
                 if ($status === 429) {
-                    if ($remainingDay !== null && $remainingDay > 0) {
+                    // "minute rate limit exceeded" vs "daily api limit exceeded"; the body wins
+                    // because a 429 may come without quota headers.
+                    $minuteLimit = $body !== null && stripos($body, 'minute') !== false;
+                    $dailyLimit = $body !== null && stripos($body, 'daily') !== false;
+
+                    if ($minuteLimit || (! $dailyLimit && $remainingDay !== null && $remainingDay > 0)) {
                         $this->open($circuit, now()->addSeconds((int) config('dota.opendota.minute_open_seconds', 60)), 'minute_limit');
                     } else {
                         $this->open($circuit, $this->nextDailyReset(), 'daily_limit');

@@ -445,3 +445,73 @@ test('constants sync goes through the OpenDota breaker', function () {
 
     Http::assertNothingSent();
 });
+
+test('a minute-limit 429 without quota headers opens the breaker for 60 s only', function () {
+    Queue::fake();
+    $member = trackedMember();
+    $accountId = Member::convertSteamIdToAccountId($member->steam_id);
+
+    Http::fake([
+        'api.steampowered.com/*' => fakeSteamHistory([$accountId => ['9000000091']]),
+        'api.opendota.com/*' => Http::response(['error' => 'minute rate limit exceeded'], 429),
+    ]);
+
+    $this->artisan('matches:check')->assertSuccessful();
+
+    $circuit = ProviderCircuit::where('provider', 'opendota')->firstOrFail();
+    expect($circuit->state)->toBe('open')
+        ->and($circuit->open_reason)->toBe('minute_limit')
+        ->and($circuit->open_until->lte(now()->addSeconds(60)))->toBeTrue();
+});
+
+test('a match stored hours after it ended gets a Late notification', function () {
+    Queue::fake();
+    $member = trackedMember();
+    $accountId = Member::convertSteamIdToAccountId($member->steam_id);
+
+    $details = openDotaMatch('9000000092', [$accountId]);
+    $details['start_time'] = now()->subHours(8)->timestamp;
+
+    Http::fake([
+        'api.steampowered.com/*' => fakeSteamHistory([$accountId => ['9000000092']]),
+        'api.opendota.com/*' => Http::response($details),
+    ]);
+
+    $this->artisan('matches:check')->assertSuccessful();
+
+    Queue::assertPushed(ProcessMatchNotification::class, fn ($job) => $job->late === true);
+});
+
+test('a fresh match is not labelled late', function () {
+    Queue::fake();
+    $member = trackedMember();
+    $accountId = Member::convertSteamIdToAccountId($member->steam_id);
+
+    Http::fake([
+        'api.steampowered.com/*' => fakeSteamHistory([$accountId => ['9000000093']]),
+        'api.opendota.com/*' => Http::response(openDotaMatch('9000000093', [$accountId])),
+    ]);
+
+    $this->artisan('matches:check')->assertSuccessful();
+
+    Queue::assertPushed(ProcessMatchNotification::class, fn ($job) => $job->late === false);
+});
+
+test('a match that ended more than 24 h ago is stored silently', function () {
+    Queue::fake();
+    $member = trackedMember();
+    $accountId = Member::convertSteamIdToAccountId($member->steam_id);
+
+    $details = openDotaMatch('9000000094', [$accountId], radiantWin: false);
+    $details['start_time'] = now()->subHours(26)->timestamp;
+
+    Http::fake([
+        'api.steampowered.com/*' => fakeSteamHistory([$accountId => ['9000000094']]),
+        'api.opendota.com/*' => Http::response($details),
+    ]);
+
+    $this->artisan('matches:check')->assertSuccessful();
+
+    expect(DotaMatch::where('match_id', '9000000094')->value('parse_status'))->toBe('skipped');
+    Queue::assertNotPushed(ProcessMatchNotification::class);
+});

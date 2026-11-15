@@ -78,8 +78,8 @@ test('it filters matches by minimum match date', function () {
     expect(DotaMatch::where('match_id', '222222')->exists())->toBeTrue();
     expect(DotaMatch::where('match_id', '111111')->exists())->toBeFalse();
 
-    // Verify job was dispatched for the recent match
-    Queue::assertPushed(ProcessMatchNotification::class, 1);
+    // Ended more than 24 h ago: stored silently, no notification
+    Queue::assertNotPushed(ProcessMatchNotification::class);
 });
 
 test('it fetches all matches when minimum match date is not set', function () {
@@ -138,5 +138,5 @@ test('it fetches all matches when minimum match date is not set', function () {
     expect(DotaMatch::count())->toBe(1);
     expect(DotaMatch::where('match_id', '333333')->exists())->toBeTrue();
 
-    Queue::assertPushed(ProcessMatchNotification::class, 1);
+    Queue::assertNotPushed(ProcessMatchNotification::class);
 });

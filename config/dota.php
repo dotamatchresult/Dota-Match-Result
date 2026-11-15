@@ -41,6 +41,11 @@ return [
         'nudge_after_minutes' => 30,
     ],
 
+    'late_notification' => [
+        // matches:check labels a match as a Late notification when it ended more than this long ago
+        'after_minutes' => (int) env('DOTA_LATE_NOTIFICATION_AFTER_MINUTES', 60),
+    ],
+
     'backfill' => [
         // Backfilled matches that ended within this window get a Late notification; older ones are silent
         'notify_within_hours' => 24,
