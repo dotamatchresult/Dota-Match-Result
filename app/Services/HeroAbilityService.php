@@ -4,8 +4,8 @@ namespace App\Services;
 
 use App\Models\HeroAbility;
 use App\Models\HeroFacet;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
+use App\Services\OpenDota\OpenDotaClient;
+use App\Support\SafeLog;
 
 class HeroAbilityService
 {
@@ -36,30 +36,30 @@ class HeroAbilityService
      */
     public function sync(): bool
     {
+        $result = app(OpenDotaClient::class)->get('/api/constants/hero_abilities');
+
+        if (! $result->ok()) {
+            SafeLog::error('Failed to fetch hero abilities from OpenDota API', [
+                'outcome' => $result->outcome,
+                'status' => $result->status,
+            ]);
+
+            return false;
+        }
+
+        $heroes = $result->data;
+
+        if (empty($heroes) || ! is_array($heroes)) {
+            SafeLog::error('No hero ability data returned from OpenDota API');
+
+            return false;
+        }
+
+        $abilityCount = 0;
+        $facetCount = 0;
+        $error = null;
+
         try {
-            /** @var \Illuminate\Http\Client\Response $response */
-            $response = Http::timeout(60)->get('https://api.opendota.com/api/constants/hero_abilities');
-
-            if (! $response->successful()) {
-                Log::error('Failed to fetch hero abilities from OpenDota API', [
-                    'status' => $response->status(),
-                    'body' => $response->body(),
-                ]);
-
-                return false;
-            }
-
-            $heroes = $response->json();
-
-            if (empty($heroes)) {
-                Log::error('No hero ability data returned from OpenDota API');
-
-                return false;
-            }
-
-            $abilityCount = 0;
-            $facetCount = 0;
-
             foreach ($heroes as $heroNpcName => $data) {
                 foreach ($data['abilities'] ?? [] as $abilityName) {
                     HeroAbility::updateOrCreate(
@@ -83,20 +83,22 @@ class HeroAbilityService
                 }
             }
 
-            Log::info('Hero abilities and facets synced successfully', [
-                'heroes' => count($heroes),
-                'abilities' => $abilityCount,
-                'facets' => $facetCount,
-            ]);
+        } catch (\Throwable $e) {
+            $error = SafeLog::sanitize($e->getMessage());
+        }
 
-            return true;
-        } catch (\Exception $e) {
-            Log::error('Failed to sync hero abilities', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
+        if ($error !== null) {
+            SafeLog::error('Failed to sync hero abilities', ['error' => $error]);
 
             return false;
         }
+
+        SafeLog::info('Hero abilities and facets synced successfully', [
+            'heroes' => count($heroes),
+            'abilities' => $abilityCount,
+            'facets' => $facetCount,
+        ]);
+
+        return true;
     }
 }

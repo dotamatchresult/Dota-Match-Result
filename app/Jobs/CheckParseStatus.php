@@ -3,11 +3,12 @@
 namespace App\Jobs;
 
 use App\Models\DotaMatch;
+use App\Services\OpenDota\OpenDotaClient;
 use App\Services\OpenDotaParseService;
 use App\Services\SteamApiService;
+use App\Support\SafeLog;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
 
 class CheckParseStatus implements ShouldQueue
 {
@@ -23,10 +24,18 @@ class CheckParseStatus implements ShouldQueue
     /**
      * Execute the job.
      */
-    public function handle(OpenDotaParseService $parseService, SteamApiService $steamApi): void
+    public function handle(OpenDotaParseService $parseService, SteamApiService $steamApi, ?OpenDotaClient $client = null): void
     {
+        $client ??= app(OpenDotaClient::class);
+
+        // OpenDota quota exhausted or circuit open: leave the match 'parsing' and let the
+        // next matches:check-parse-status run try again. Not counted as a retry.
+        if (! $client->isAvailable()) {
+            return;
+        }
+
         if (! $this->dotaMatch->parse_job_id) {
-            Log::warning('Match has no parse job ID', [
+            SafeLog::warning('Match has no parse job ID', [
                 'match_id' => $this->dotaMatch->match_id,
             ]);
 
@@ -36,17 +45,27 @@ class CheckParseStatus implements ShouldQueue
         // Check parse status
         $status = $parseService->checkParseStatus($this->dotaMatch->parse_job_id);
 
+        // A null status from a call that just hit the quota is not a completed parse
+        if ($status === null && ! $client->isAvailable()) {
+            return;
+        }
+
         // If status is null, parsing is complete
         if ($status === null) {
-            Log::info('Parse completed for match', [
+            SafeLog::info('Parse completed for match', [
                 'match_id' => $this->dotaMatch->match_id,
             ]);
 
             // Re-fetch match details with parsed data
             $matchDetails = $steamApi->getMatchDetails($this->dotaMatch->match_id);
 
+            if (! $matchDetails && ! $client->isAvailable()) {
+                // Deferred by the OpenDota breaker; retry on a later run without counting it.
+                return;
+            }
+
             if (! $matchDetails) {
-                Log::error('Failed to fetch parsed match details', [
+                SafeLog::error('Failed to fetch parsed match details', [
                     'match_id' => $this->dotaMatch->match_id,
                 ]);
 
@@ -105,7 +124,7 @@ class CheckParseStatus implements ShouldQueue
             AnalyzeMatchWithAI::dispatch($this->dotaMatch);
         } else {
             // Still parsing, dispatch retry job
-            Log::info('Match still parsing', [
+            SafeLog::info('Match still parsing', [
                 'match_id' => $this->dotaMatch->match_id,
                 'job_id' => $this->dotaMatch->parse_job_id,
             ]);

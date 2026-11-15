@@ -6,6 +6,7 @@ use App\Models\Member;
 use App\Models\Setting;
 use App\Services\SteamApiService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 
 uses(RefreshDatabase::class);
@@ -45,11 +46,10 @@ test('it filters matches by minimum match date', function () {
             ],
         ]);
 
-    // Only the recent match should be processed
-    $steamApi->shouldReceive('getMatchDetails')
-        ->once()
-        ->with('222222')
-        ->andReturn([
+    // Only the recent match should be processed (Match details come from OpenDota)
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.opendota.com/api/matches/222222' => Http::response([
             'match_id' => '222222',
             'start_time' => $recentMatchTime,
             'radiant_win' => true,
@@ -63,7 +63,8 @@ test('it filters matches by minimum match date', function () {
                     'assists' => 15,
                 ],
             ],
-        ]);
+        ]),
+    ]);
 
     /** @var \Illuminate\Foundation\Testing\TestCase $this */
     $this->app->instance(SteamApiService::class, $steamApi);
@@ -108,10 +109,9 @@ test('it fetches all matches when minimum match date is not set', function () {
             ],
         ]);
 
-    $steamApi->shouldReceive('getMatchDetails')
-        ->once()
-        ->with('333333')
-        ->andReturn([
+    Http::preventStrayRequests();
+    Http::fake([
+        'api.opendota.com/api/matches/333333' => Http::response([
             'match_id' => '333333',
             'start_time' => $oldMatchTime,
             'radiant_win' => false,
@@ -125,7 +125,8 @@ test('it fetches all matches when minimum match date is not set', function () {
                     'assists' => 8,
                 ],
             ],
-        ]);
+        ]),
+    ]);
 
     /** @var \Illuminate\Foundation\Testing\TestCase $this */
     $this->app->instance(SteamApiService::class, $steamApi);

@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Hero;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
+use App\Services\OpenDota\OpenDotaClient;
+use App\Support\SafeLog;
 
 class HeroService
 {
@@ -19,7 +19,7 @@ class HeroService
             return $hero->localized_name;
         }
 
-        Log::warning('Unknown hero ID', ['hero_id' => $heroId]);
+        SafeLog::warning('Unknown hero ID', ['hero_id' => $heroId]);
 
         return "Hero #{$heroId}";
     }
@@ -29,27 +29,28 @@ class HeroService
      */
     public function syncHeroes(): bool
     {
+        $result = app(OpenDotaClient::class)->get('/api/heroes');
+
+        if (! $result->ok()) {
+            SafeLog::error('Failed to fetch heroes from OpenDota API', [
+                'outcome' => $result->outcome,
+                'status' => $result->status,
+            ]);
+
+            return false;
+        }
+
+        $heroes = $result->data;
+
+        if (empty($heroes) || ! is_array($heroes)) {
+            SafeLog::error('No heroes returned from OpenDota API');
+
+            return false;
+        }
+
+        $error = null;
+
         try {
-            /** @var \Illuminate\Http\Client\Response $response */
-            $response = Http::timeout(60)->get('https://api.opendota.com/api/heroes');
-
-            if (! $response->successful()) {
-                Log::error('Failed to fetch heroes from OpenDota API', [
-                    'status' => $response->status(),
-                    'body' => $response->body(),
-                ]);
-
-                return false;
-            }
-
-            $heroes = $response->json();
-
-            if (empty($heroes)) {
-                Log::error('No heroes returned from OpenDota API');
-
-                return false;
-            }
-
             foreach ($heroes as $hero) {
                 Hero::updateOrCreate(
                     ['hero_id' => $hero['id']],
@@ -60,16 +61,18 @@ class HeroService
                 );
             }
 
-            Log::info('Heroes synced successfully', ['count' => count($heroes)]);
+        } catch (\Throwable $e) {
+            $error = SafeLog::sanitize($e->getMessage());
+        }
 
-            return true;
-        } catch (\Exception $e) {
-            Log::error('Failed to sync heroes', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
+        if ($error !== null) {
+            SafeLog::error('Failed to sync heroes', ['error' => $error]);
 
             return false;
         }
+
+        SafeLog::info('Heroes synced successfully', ['count' => count($heroes)]);
+
+        return true;
     }
 }

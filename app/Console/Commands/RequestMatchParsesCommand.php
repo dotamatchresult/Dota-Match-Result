@@ -6,8 +6,9 @@ use App\Enums\DestinationType;
 use App\Jobs\RequestMatchParse;
 use App\Models\DotaMatch;
 use App\Models\Member;
+use App\Services\OpenDota\OpenDotaClient;
+use App\Support\SafeLog;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 class RequestMatchParsesCommand extends Command
@@ -29,20 +30,34 @@ class RequestMatchParsesCommand extends Command
     /**
      * Execute the console command.
      */
-    public function handle(): int
+    public function handle(OpenDotaClient $openDota): int
     {
         $this->writeLog();
 
         $this->info('Checking for matches eligible for parse request...');
 
         // Get matches that:
-        // - Have 'pending' parse status
-        // - Have zero parse retry count
+        // - Have 'pending' parse status with zero parse retry count, or
+        // - Were 'deferred' because the OpenDota quota was low (any retry count)
         // - Were created at least 2 minutes ago
-        $matches = DotaMatch::where('parse_status', 'pending')
-            ->where('parse_retry_count', 0)
+        $matches = DotaMatch::query()
+            ->where(function ($query) {
+                $query->where(function ($query) {
+                    $query->where('parse_status', 'pending')->where('parse_retry_count', 0);
+                })->orWhere('parse_status', 'deferred');
+            })
             ->where('created_at', '<=', now()->subMinutes(2))
             ->get();
+
+        if ($matches->isNotEmpty() && ! $openDota->canRequestParse()) {
+            // Match details have priority; leave Parses for a later run.
+            DotaMatch::whereIn('id', $matches->where('parse_status', 'pending')->pluck('id'))
+                ->update(['parse_status' => 'deferred']);
+
+            $this->info('OpenDota quota low or circuit open, parse requests deferred');
+
+            return self::SUCCESS;
+        }
 
         if ($matches->isEmpty()) {
             $this->info('No matches eligible for parse request');
@@ -83,18 +98,30 @@ class RequestMatchParsesCommand extends Command
                     'parse_status' => 'failed',
                 ]);
 
-                Log::info("Match {$match->match_id} marked as failed due to insufficient members. (WhatsApp: {$whatsappCount}, Telegram: {$telegramCount})");
+                SafeLog::info("Match {$match->match_id} marked as failed due to insufficient members. (WhatsApp: {$whatsappCount}, Telegram: {$telegramCount})");
 
                 continue;
             }
 
             // Dispatch parse request
             $this->line("Match {$match->match_id}: Dispatching parse request");
-            Log::info('Requesting parse for match', [
+            SafeLog::info('Requesting parse for match', [
                 'match_id' => $match->match_id,
             ]);
 
-            RequestMatchParse::dispatch($match);
+            $dispatchError = null;
+
+            try {
+                RequestMatchParse::dispatch($match);
+            } catch (\Throwable $e) {
+                $dispatchError = SafeLog::sanitize($e->getMessage());
+            }
+
+            if ($dispatchError !== null) {
+                SafeLog::error('RequestMatchParse dispatch failed', ['match_id' => $match->match_id, 'error' => $dispatchError]);
+
+                continue;
+            }
 
             $dispatchedCount++;
 

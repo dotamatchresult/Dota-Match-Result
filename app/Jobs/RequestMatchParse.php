@@ -3,10 +3,11 @@
 namespace App\Jobs;
 
 use App\Models\DotaMatch;
+use App\Services\OpenDota\OpenDotaClient;
 use App\Services\OpenDotaParseService;
+use App\Support\SafeLog;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
 
 class RequestMatchParse implements ShouldQueue
 {
@@ -25,13 +26,30 @@ class RequestMatchParse implements ShouldQueue
     /**
      * Execute the job.
      */
-    public function handle(OpenDotaParseService $parseService): void
+    public function handle(OpenDotaParseService $parseService, ?OpenDotaClient $client = null): void
     {
+        $client ??= app(OpenDotaClient::class);
+
+        // Match details have priority over Parse: while the quota is low or the
+        // breaker is open, defer the Parse (still retriable, not counted, not failed).
+        if (! $client->canRequestParse()) {
+            $this->defer();
+
+            return;
+        }
+
         // Request parse from OpenDota
         $result = $parseService->requestParse($this->dotaMatch->match_id);
 
         if (! $result) {
-            Log::warning('Failed to request parse for match', [
+            // The call itself may have hit the quota (429 / remaining-day 0): defer, don't fail.
+            if (! $client->canRequestParse()) {
+                $this->defer();
+
+                return;
+            }
+
+            SafeLog::warning('Failed to request parse for match', [
                 'match_id' => $this->dotaMatch->match_id,
             ]);
 
@@ -49,9 +67,26 @@ class RequestMatchParse implements ShouldQueue
             'parse_requested_at' => now(),
         ]);
 
-        Log::info('Parse requested for match', [
+        SafeLog::info('Parse requested for match', [
             'match_id' => $this->dotaMatch->match_id,
             'job_id' => $this->dotaMatch->parse_job_id,
+        ]);
+    }
+
+    /**
+     * Leave the Parse for a later matches:request-parses run.
+     *
+     * 'deferred' does not block ChallengeReviewGuardService (only 'pending' does) and is
+     * picked up again by RequestMatchParsesCommand once quota is available.
+     */
+    private function defer(): void
+    {
+        $this->dotaMatch->update([
+            'parse_status' => 'deferred',
+        ]);
+
+        SafeLog::info('Parse request deferred (OpenDota quota low or circuit open)', [
+            'match_id' => $this->dotaMatch->match_id,
         ]);
     }
 

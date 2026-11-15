@@ -71,6 +71,8 @@ return [
             'level' => env('LOG_LEVEL', 'debug'),
             'days' => env('LOG_DAILY_DAYS', 14),
             'replace_placeholders' => true,
+            // Group-writable so files created by cron (root) and the web user can both write them
+            'permission' => 0664,
         ],
 
         'slack' => [

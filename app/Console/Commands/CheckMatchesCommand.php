@@ -6,10 +6,12 @@ use App\Jobs\EvaluateChallengesJob;
 use App\Jobs\ProcessMatchNotification;
 use App\Models\DotaMatch;
 use App\Models\Member;
-use App\Models\Setting;
-use App\Services\SteamApiService;
+use App\Services\MatchIngestion\IngestResult;
+use App\Services\MatchIngestion\MatchIngestService;
+use App\Services\OpenDota\OpenDotaClient;
+use App\Support\SafeLog;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\Date;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Storage;
 
 class CheckMatchesCommand extends Command
@@ -30,8 +32,11 @@ class CheckMatchesCommand extends Command
 
     /**
      * Execute the console command.
+     *
+     * Discovery via Steam GetMatchHistory (once per Player), Match details via OpenDota
+     * only, with per-match retry memory (match_fetch_attempts) and the OpenDota breaker.
      */
-    public function handle(SteamApiService $steamApi): int
+    public function handle(MatchIngestService $ingest, OpenDotaClient $openDota): int
     {
         // Check and display last execution time
         $this->writeLog();
@@ -41,7 +46,7 @@ class CheckMatchesCommand extends Command
         // If match_id argument is provided, process that specific match
         $matchId = $this->argument('match_id');
         if ($matchId) {
-            return $this->processSingleMatch($steamApi, $matchId, $force);
+            return $this->processSingleMatch($ingest, $openDota, (string) $matchId, (bool) $force);
         }
 
         // If force option is set, remind user to provide match_id for specific processing
@@ -51,13 +56,24 @@ class CheckMatchesCommand extends Command
             return self::FAILURE;
         }
 
-        $this->info('Checking for new matches...');
+        $lock = $this->acquireLock();
 
-        // Get minimum match date setting
-        $minimumMatchDate = Setting::get('minimum_match_date');
-        if ($minimumMatchDate) {
-            $minimumMatchDate = Date::parse($minimumMatchDate);
+        if ($lock === false) {
+            $this->warn('Another match ingestion (check or backfill) is running. Skipping.');
+
+            return self::SUCCESS;
         }
+
+        try {
+            return $this->checkNewMatches($ingest);
+        } finally {
+            $this->releaseLock($lock);
+        }
+    }
+
+    protected function checkNewMatches(MatchIngestService $ingest): int
+    {
+        $this->info('Checking for new matches...');
 
         /** @var \Illuminate\Database\Eloquent\Collection<int, Member> */
         $members = Member::get();
@@ -69,91 +85,36 @@ class CheckMatchesCommand extends Command
         }
 
         $matchToCheck = (int) config('dota.match_to_check', 10);
-        $matchesByMatchId = [];
 
-        // Fetch matches for each member
-        foreach ($members as $member) {
-            $this->line("Checking matches for {$member->name} ({$member->steam_id})...");
+        $candidates = $ingest->discover($members, $matchToCheck, fn (string $message) => $this->warn($message));
 
-            $matches = $steamApi->getMatchHistory($member->steam_id, $matchToCheck);
-
-            if (! $matches) {
-                $this->warn("Failed to fetch matches for {$member->name}");
-
-                continue;
-            }
-
-            foreach ($matches as $match) {
-                $matchId = (string) $match['match_id'];
-
-                // Check if match already processed
-                if (DotaMatch::where('match_id', $matchId)->exists()) {
-                    continue;
-                }
-
-                // Filter by minimum match date if set
-                if (isset($match['start_time'])) {
-                    $matchDate = now()->setTimestamp($match['start_time']);
-
-                    // Use the later date between minimum_match_date setting and member's created_at
-                    $effectiveMinDate = $minimumMatchDate
-                        ? ($minimumMatchDate->gt($member->created_at) ? $minimumMatchDate : $member->created_at)
-                        : $member->created_at;
-
-                    if ($matchDate->lt($effectiveMinDate)) {
-                        continue;
-                    }
-                }
-
-                // Group members by match ID
-                if (! isset($matchesByMatchId[$matchId])) {
-                    $matchesByMatchId[$matchId] = [
-                        'match_id' => $matchId,
-                        'members' => [],
-                    ];
-                }
-
-                $matchesByMatchId[$matchId]['members'][] = $member->id;
-            }
-
-            sleep(1); // To avoid hitting API rate limits
-        }
-
-        // Process new matches
         $processedCount = 0;
 
-        foreach ($matchesByMatchId as $matchId => $matchData) {
-            $this->line("Processing match {$matchId}...");
+        foreach ($candidates as $matchId => $candidate) {
+            $result = $ingest->ingest($candidate, $members, 'opendota');
 
-            // Fetch detailed match information
-            $matchDetails = $steamApi->getMatchDetails($matchId);
+            if ($result->status === IngestResult::STOPPED) {
+                $this->warn('OpenDota unavailable (quota or circuit open). Stopping this run.');
 
-            if (! $matchDetails) {
-                $this->warn("Failed to fetch details for match {$matchId}");
+                break;
+            }
+
+            if ($result->status === IngestResult::WAITING || $result->status === IngestResult::GAVE_UP) {
+                continue;
+            }
+
+            if ($result->status !== IngestResult::INSERTED) {
+                $this->line("Match {$matchId}: details not available yet ({$result->status})");
 
                 continue;
             }
 
-            [$relevantData, $matchMembers] = $this->buildRelevantMatchData($matchDetails, $members);
+            $this->line("Match {$matchId} stored");
 
-            // Create match record
-            $matchMemberIds = $matchMembers->pluck('id')->toArray();
-            $outcome = DotaMatch::matchOutcome($relevantData, $matchMemberIds);
+            $dotaMatch = $result->match;
 
-            $dotaMatch = DotaMatch::create([
-                'match_id' => $matchId,
-                'match_timestamp' => isset($matchDetails['start_time']) ? now()->setTimestamp($matchDetails['start_time']) : null,
-                'finished_at' => $this->calculateFinishedAt($matchDetails),
-                'match_data' => $relevantData,
-                'members' => $matchMemberIds,
-                'parse_status' => $outcome !== 'Lost' ? null : 'pending',
-            ]);
-
-            // Dispatch notification job
-            ProcessMatchNotification::dispatch($dotaMatch);
-
-            // Dispatch challenge evaluation job
-            EvaluateChallengesJob::dispatch($dotaMatch);
+            $ingest->dispatchSafely('ProcessMatchNotification', $matchId, fn () => ProcessMatchNotification::dispatch($dotaMatch));
+            $ingest->dispatchSafely('EvaluateChallengesJob', $matchId, fn () => EvaluateChallengesJob::dispatch($dotaMatch));
 
             $processedCount++;
         }
@@ -168,9 +129,10 @@ class CheckMatchesCommand extends Command
     }
 
     /**
-     * Process a single specific match by match ID.
+     * Process a single specific match by match ID (manual run; bypasses the retry ladder
+     * but still respects the OpenDota breaker).
      */
-    protected function processSingleMatch(SteamApiService $steamApi, string $matchId, bool $force = false): int
+    protected function processSingleMatch(MatchIngestService $ingest, OpenDotaClient $openDota, string $matchId, bool $force = false): int
     {
         $this->info("Processing specific match: {$matchId}");
 
@@ -178,7 +140,7 @@ class CheckMatchesCommand extends Command
         if (DotaMatch::where('match_id', $matchId)->exists()) {
             if (! $force) {
                 $this->warn("Match {$matchId} already exists in database. Skipping.");
-                $this->warn("Use --force option to repeat the process.");
+                $this->warn('Use --force option to repeat the process.');
 
                 return self::SUCCESS;
             }
@@ -188,10 +150,11 @@ class CheckMatchesCommand extends Command
         }
 
         // Fetch detailed match information
-        $matchDetails = $steamApi->getMatchDetails($matchId);
+        $details = $openDota->matchDetails($matchId);
 
-        if (! $matchDetails) {
-            $this->error("Failed to fetch details for match {$matchId}. Please check the match ID and try again.");
+        if (! $details->ok() || ! is_array($details->data)) {
+            $reason = $details->isUnavailable() ? 'OpenDota quota exhausted or circuit open' : "status {$details->status}";
+            $this->error("Failed to fetch details for match {$matchId} ({$reason}). Please check the match ID and try again.");
 
             return self::FAILURE;
         }
@@ -206,7 +169,7 @@ class CheckMatchesCommand extends Command
         }
 
         // Build match data and find participating members
-        [$relevantData, $matchMembers] = $this->buildRelevantMatchData($matchDetails, $members);
+        [, $matchMembers] = $ingest->buildRelevantMatchData($details->data, $members);
 
         if ($matchMembers->isEmpty()) {
             $this->info("No tracked members found in match {$matchId}. Skipping.");
@@ -214,28 +177,22 @@ class CheckMatchesCommand extends Command
             return self::SUCCESS;
         }
 
-        // Create match record
-        $matchMemberIds = $matchMembers->pluck('id')->toArray();
-        $outcome = DotaMatch::matchOutcome($relevantData, $matchMemberIds);
+        $result = $ingest->store($matchId, $details->data, $members, 'opendota');
 
-        $dotaMatch = DotaMatch::create([
-            'match_id' => $matchId,
-            'match_timestamp' => isset($matchDetails['start_time']) ? now()->setTimestamp($matchDetails['start_time']) : null,
-            'finished_at' => $this->calculateFinishedAt($matchDetails),
-            'match_data' => $relevantData,
-            'members' => $matchMemberIds,
-            'parse_status' => $outcome !== 'Lost' ? null : 'pending',
-        ]);
+        if ($result->status !== IngestResult::INSERTED) {
+            $this->warn("Match {$matchId} was stored by another process. Skipping.");
 
-        // Dispatch notification job
-        ProcessMatchNotification::dispatch($dotaMatch);
+            return self::SUCCESS;
+        }
 
-        // Dispatch challenge evaluation job
-        EvaluateChallengesJob::dispatch($dotaMatch);
+        $dotaMatch = $result->match;
+
+        $ingest->dispatchSafely('ProcessMatchNotification', $matchId, fn () => ProcessMatchNotification::dispatch($dotaMatch));
+        $ingest->dispatchSafely('EvaluateChallengesJob', $matchId, fn () => EvaluateChallengesJob::dispatch($dotaMatch));
 
         $memberNames = $matchMembers->pluck('name')->join(', ');
         $this->info("Match {$matchId} processed successfully!");
-        $this->info("Outcome: {$outcome}");
+        $this->info("Outcome: {$result->outcome}");
         $this->info("Members: {$memberNames}");
         $this->info('Notification job dispatched');
 
@@ -243,95 +200,57 @@ class CheckMatchesCommand extends Command
     }
 
     /**
-     * Build relevant match data and identify participating members.
-     *
-     * @return array{array, \Illuminate\Database\Eloquent\Collection}
+     * @return \Illuminate\Contracts\Cache\Lock|false|null Lock, false when held elsewhere, null when locking is unavailable
      */
-    protected function buildRelevantMatchData(array $matchDetails, $members): array
+    protected function acquireLock(): mixed
     {
-        $players = collect([]);
-        $matchMembers = collect();
+        $lock = null;
 
-        if (is_array($matchDetails['players'])) {
-            foreach ($matchDetails['players'] as $player) {
-                $players->push([
-                    'account_id' => $player['account_id'] ?? null,
-                    'player_slot' => $player['player_slot'] ?? 0,
-                    'hero_id' => $player['hero_id'] ?? 0,
-                    'kills' => $player['kills'] ?? 0,
-                    'deaths' => $player['deaths'] ?? 0,
-                    'assists' => $player['assists'] ?? 0,
-                    'hero_damage' => $player['hero_damage'] ?? 0,
-                    'tower_damage' => $player['tower_damage'] ?? 0,
-                    'hero_healing' => $player['hero_healing'] ?? 0,
-                    'last_hits' => $player['last_hits'] ?? 0,
-                    'denies' => $player['denies'] ?? 0,
-                    'net_worth' => $player['net_worth'] ?? 0,
-                    'gold_per_min' => $player['gold_per_min'] ?? 0,
-                    'xp_per_min' => $player['xp_per_min'] ?? 0,
-                    'level' => $player['level'] ?? 0,
-                    'benchmarks' => $player['benchmarks'] ?? [],
-                    'item_0' => $player['item_0'] ?? 0,
-                    'item_1' => $player['item_1'] ?? 0,
-                    'item_2' => $player['item_2'] ?? 0,
-                    'item_3' => $player['item_3'] ?? 0,
-                    'item_4' => $player['item_4'] ?? 0,
-                    'item_5' => $player['item_5'] ?? 0,
-                    'backpack_0' => $player['backpack_0'] ?? 0,
-                    'backpack_1' => $player['backpack_1'] ?? 0,
-                    'backpack_2' => $player['backpack_2'] ?? 0,
-                ]);
+        try {
+            $lock = Cache::lock(MatchIngestService::LOCK, 300);
+
+            if (! $lock->get()) {
+                return false;
             }
-
-            $steamIds = $players->pluck('account_id')->filter()->map(function ($accountId) {
-                return Member::convertAccountIdToSteamId($accountId);
-            })->toArray();
-
-            $matchMembers = $members->whereIn('steam_id', $steamIds);
-        }
-
-        // Extract only relevant data
-        $relevantData = [
-            'radiant_win' => $matchDetails['radiant_win'] ?? false,
-            'game_mode' => $matchDetails['game_mode'] ?? null,
-            'duration' => $matchDetails['duration'] ?? null,
-            'radiant_score' => $matchDetails['radiant_score'] ?? 0,
-            'dire_score' => $matchDetails['dire_score'] ?? 0,
-            'first_blood_time' => $matchDetails['first_blood_time'] ?? null,
-            'players' => $players->toArray(),
-        ];
-
-        return [$relevantData, $matchMembers];
-    }
-
-    /**
-     * Calculate the finished_at timestamp from match start_time and duration.
-     *
-     * @param  array  $matchDetails  Raw match details from Steam API
-     */
-    protected function calculateFinishedAt(array $matchDetails): ?\Illuminate\Support\Carbon
-    {
-        if (! isset($matchDetails['start_time'], $matchDetails['duration'])) {
+        } catch (\Throwable) {
+            // Lock store unavailable: carry on, the scheduler's withoutOverlapping and the
+            // unique match_id still prevent duplicate rows and notifications.
             return null;
         }
 
-        return now()->setTimestamp($matchDetails['start_time'] + $matchDetails['duration']);
+        return $lock;
+    }
+
+    protected function releaseLock(mixed $lock): void
+    {
+        try {
+            $lock?->release();
+        } catch (\Throwable) {
+            // Expires on its own.
+        }
     }
 
     protected function writeLog(): void
     {
         $logPath = 'matches-check.log';
+        $lastExecution = null;
+        $failed = false;
 
-        if (Storage::disk('local')->exists($logPath)) {
-            $lastExecution = Storage::disk('local')->get($logPath);
-            $this->info("Last execution: {$lastExecution}");
-        } else {
-            $this->info('First time execution');
+        try {
+            if (Storage::disk('local')->exists($logPath)) {
+                $lastExecution = Storage::disk('local')->get($logPath);
+            }
+
+            // Write current execution time
+            Storage::disk('local')->put($logPath, now()->format('Y-m-d H:i:s'));
+        } catch (\Throwable) {
+            $failed = true;
         }
 
-        // Write current execution time
-        $currentTime = now()->format('Y-m-d H:i:s');
+        $this->info($lastExecution ? "Last execution: {$lastExecution}" : 'First time execution');
 
-        Storage::disk('local')->put($logPath, $currentTime);
+        if ($failed) {
+            SafeLog::warning('matches:check could not read/write its execution log');
+        }
     }
 }

@@ -50,6 +50,11 @@ return [
         'api_key' => env('STEAM_API_KEY'),
     ],
 
+    'opendota' => [
+        'base_url' => env('OPENDOTA_BASE_URL', 'https://api.opendota.com'),
+        'timeout' => (int) env('OPENDOTA_TIMEOUT', 30),
+    ],
+
     'freeimage_host' => [
         'api_key' => env('FREEIMAGE_HOST_API_KEY'),
     ],

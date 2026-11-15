@@ -93,6 +93,10 @@ class ChallengeReviewGuardService
      * Criteria: match involves one of the members, finished > 1 hour ago,
      * and parse_status is 'pending' (OpenDota hasn't processed it yet).
      *
+     * Parses stopped by the OpenDota quota/breaker are 'deferred' and old backfilled
+     * losses are 'skipped'; neither blocks review, so an exhausted quota can't hold
+     * the review back until the force threshold.
+     *
      * Uses driver-aware JSON overlap query for cross-database compatibility.
      *
      * @param  array<int>  $memberIds

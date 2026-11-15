@@ -105,6 +105,8 @@ class DotaMatchInfolist
                                         'parsing' => Color::Blue,
                                         'parsed' => Color::Green,
                                         'failed' => Color::Red,
+                                        'deferred' => Color::Amber,
+                                        'skipped' => Color::Gray,
                                         default => Color::Gray,
                                     })
                                     ->formatStateUsing(fn ($state) => $state ? ucfirst($state) : 'Not Started')

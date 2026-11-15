@@ -3,8 +3,8 @@
 namespace App\Services;
 
 use App\Models\Item;
-use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Log;
+use App\Services\OpenDota\OpenDotaClient;
+use App\Support\SafeLog;
 
 class ItemService
 {
@@ -19,7 +19,7 @@ class ItemService
             return $item->dname ?? $item->name;
         }
 
-        Log::warning('Unknown item ID', ['item_id' => $itemId]);
+        SafeLog::warning('Unknown item ID', ['item_id' => $itemId]);
 
         return "Item #{$itemId}";
     }
@@ -29,27 +29,28 @@ class ItemService
      */
     public function syncItems(): bool
     {
+        $result = app(OpenDotaClient::class)->get('/api/constants/items');
+
+        if (! $result->ok()) {
+            SafeLog::error('Failed to fetch items from OpenDota API', [
+                'outcome' => $result->outcome,
+                'status' => $result->status,
+            ]);
+
+            return false;
+        }
+
+        $items = $result->data;
+
+        if (empty($items) || ! is_array($items)) {
+            SafeLog::error('No items returned from OpenDota API');
+
+            return false;
+        }
+
+        $error = null;
+
         try {
-            /** @var \Illuminate\Http\Client\Response $response */
-            $response = Http::timeout(60)->get('https://api.opendota.com/api/constants/items');
-
-            if (! $response->successful()) {
-                Log::error('Failed to fetch items from OpenDota API', [
-                    'status' => $response->status(),
-                    'body' => $response->body(),
-                ]);
-
-                return false;
-            }
-
-            $items = $response->json();
-
-            if (empty($items)) {
-                Log::error('No items returned from OpenDota API');
-
-                return false;
-            }
-
             foreach ($items as $key => $item) {
                 if (empty($item['id'])) {
                     continue;
@@ -66,16 +67,18 @@ class ItemService
                 );
             }
 
-            Log::info('Items synced successfully', ['count' => count($items)]);
+        } catch (\Throwable $e) {
+            $error = SafeLog::sanitize($e->getMessage());
+        }
 
-            return true;
-        } catch (\Exception $e) {
-            Log::error('Failed to sync items', [
-                'error' => $e->getMessage(),
-                'trace' => $e->getTraceAsString(),
-            ]);
+        if ($error !== null) {
+            SafeLog::error('Failed to sync items', ['error' => $error]);
 
             return false;
         }
+
+        SafeLog::info('Items synced successfully', ['count' => count($items)]);
+
+        return true;
     }
 }

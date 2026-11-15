@@ -18,6 +18,7 @@ class DotaMatch extends Model
         'finished_at',
         'match_data',
         'members',
+        'data_source',
         'notified_at',
         'resend_count',
         'last_resent_at',

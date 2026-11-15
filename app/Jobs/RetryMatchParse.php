@@ -8,9 +8,9 @@ use App\Models\DotaMatch;
 use App\Models\Member;
 use App\Services\FonnteService;
 use App\Services\TelegramService;
+use App\Support\SafeLog;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
-use Illuminate\Support\Facades\Log;
 
 class RetryMatchParse implements ShouldQueue
 {
@@ -37,7 +37,7 @@ class RetryMatchParse implements ShouldQueue
 
         // Check if max retries reached
         if ($this->dotaMatch->parse_retry_count >= 5) {
-            Log::warning('Max parse retries reached for match', [
+            SafeLog::warning('Max parse retries reached for match', [
                 'match_id' => $this->dotaMatch->match_id,
                 'retry_count' => $this->dotaMatch->parse_retry_count,
             ]);
@@ -72,7 +72,7 @@ class RetryMatchParse implements ShouldQueue
         }
 
         // Re-dispatch parse request
-        Log::info('Retrying parse request for match', [
+        SafeLog::info('Retrying parse request for match', [
             'match_id' => $this->dotaMatch->match_id,
             'retry_count' => $this->dotaMatch->parse_retry_count,
         ]);

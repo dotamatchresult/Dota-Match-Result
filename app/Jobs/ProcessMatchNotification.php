@@ -12,11 +12,11 @@ use App\Models\Reminder;
 use App\Services\FonnteService;
 use App\Services\HeroService;
 use App\Services\TelegramService;
+use App\Support\SafeLog;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Support\Collection as SupportCollection;
-use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Process;
 use Illuminate\Support\Str;
 
@@ -30,8 +30,10 @@ class ProcessMatchNotification implements ShouldQueue
 
     /**
      * Create a new job instance.
+     *
+     * @param  bool  $late  Late notification: a backfilled match, labelled as late in the message
      */
-    public function __construct(public DotaMatch $dotaMatch)
+    public function __construct(public DotaMatch $dotaMatch, public bool $late = false)
     {
         //
     }
@@ -76,13 +78,13 @@ class ProcessMatchNotification implements ShouldQueue
                     }
 
                     if ($whatsappSuccess) {
-                        Log::info('WhatsApp notification sent successfully', [
+                        SafeLog::info('WhatsApp notification sent successfully', [
                             'match_id' => $this->dotaMatch->match_id,
                             'with_chart' => $imagePath !== null,
                         ]);
                     }
                 } catch (\Exception $e) {
-                    Log::error('WhatsApp notification failed', [
+                    SafeLog::error('WhatsApp notification failed', [
                         'match_id' => $this->dotaMatch->match_id,
                         'error' => $e->getMessage(),
                     ]);
@@ -112,13 +114,13 @@ class ProcessMatchNotification implements ShouldQueue
                     }
 
                     if ($telegramSuccess) {
-                        Log::info('Telegram notification sent successfully', [
+                        SafeLog::info('Telegram notification sent successfully', [
                             'match_id' => $this->dotaMatch->match_id,
                             'with_chart' => $imagePath !== null,
                         ]);
                     }
                 } catch (\Exception $e) {
-                    Log::error('Telegram notification failed', [
+                    SafeLog::error('Telegram notification failed', [
                         'match_id' => $this->dotaMatch->match_id,
                         'error' => $e->getMessage(),
                     ]);
@@ -131,7 +133,7 @@ class ProcessMatchNotification implements ShouldQueue
                     'notified_at' => now(),
                 ]);
 
-                Log::info('Match notification completed', [
+                SafeLog::info('Match notification completed', [
                     'match_id' => $this->dotaMatch->match_id,
                     'whatsapp' => $whatsappSuccess,
                     'telegram' => $telegramSuccess,
@@ -142,7 +144,7 @@ class ProcessMatchNotification implements ShouldQueue
                 throw new \Exception('Failed to send notification to any platform');
             }
         } catch (\Exception $e) {
-            Log::error('Match notification failed', [
+            SafeLog::error('Match notification failed', [
                 'match_id' => $this->dotaMatch->match_id,
                 'error' => $e->getMessage(),
             ]);
@@ -234,7 +236,7 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         // Build message with Telegram Markdown formatting (**bold**)
-        $message = "🕹️ **{$gameMode}** __({$duration})__\n\n";
+        $message = $this->lateLabel()."🕹️ **{$gameMode}** __({$duration})__\n\n";
 
         $memberNames = array_map(fn ($p) => $type === 'telegram'
             ? '**'.TelegramService::escapeMarkdown($p['member']->name).'**'
@@ -286,6 +288,24 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         return trim($message);
+    }
+
+    /**
+     * Label for a Late notification (backfilled match). Empty for normal messages.
+     */
+    private function lateLabel(): string
+    {
+        if (! $this->late) {
+            return '';
+        }
+
+        $finishedAt = $this->dotaMatch->finished_at?->copy()->setTimezone(config('dota.daily_challenge.timezone', 'Asia/Jakarta'));
+
+        if ($finishedAt === null) {
+            return "⏰ __Notifikasi telat__\n\n";
+        }
+
+        return "⏰ __Notifikasi telat, match selesai {$finishedAt->format('d/m H:i')}__\n\n";
     }
 
     /**
@@ -1027,7 +1047,7 @@ class ProcessMatchNotification implements ShouldQueue
             ->run(['node', 'resources/node/mvp-comparison.js']);
 
         if (! $result->successful()) {
-            Log::error('Failed to generate MVP comparison chart', [
+            SafeLog::error('Failed to generate MVP comparison chart', [
                 'match_id' => $matchId,
                 'error' => $result->errorOutput(),
             ]);
@@ -1194,7 +1214,7 @@ class ProcessMatchNotification implements ShouldQueue
                     ], 'Late-night boundary breach reminder sent via');
                 }
             } catch (\Exception $e) {
-                Log::error('Failed to send play reminder', [
+                SafeLog::error('Failed to send play reminder', [
                     'member' => $member->name,
                     'steam_id' => $member->steam_id,
                     'error' => $e->getMessage(),
@@ -1233,7 +1253,7 @@ class ProcessMatchNotification implements ShouldQueue
             $target = Destination::targetForCode($member->platform);
 
             if (! $target) {
-                Log::warning('Reminder target not configured for member destination', [
+                SafeLog::warning('Reminder target not configured for member destination', [
                     'member' => $member->name,
                     'steam_id' => $member->steam_id,
                     'destination' => $member->platform,
@@ -1245,7 +1265,7 @@ class ProcessMatchNotification implements ShouldQueue
             if ($member->platform === Destination::CODE_WHATSAPP) {
                 $fonnte->sendMessage($target, $message);
 
-                Log::info("{$logPrefix} WhatsApp", array_merge($context, [
+                SafeLog::info("{$logPrefix} WhatsApp", array_merge($context, [
                     'member' => $member->name,
                     'steam_id' => $member->steam_id,
                     'phone' => $target,
@@ -1255,7 +1275,7 @@ class ProcessMatchNotification implements ShouldQueue
             if ($member->platform === Destination::CODE_TELEGRAM) {
                 $telegram->sendMessage($message, 'ai', $target);
 
-                Log::info("{$logPrefix} Telegram", array_merge($context, [
+                SafeLog::info("{$logPrefix} Telegram", array_merge($context, [
                     'member' => $member->name,
                     'steam_id' => $member->steam_id,
                     'chat_id' => $target,
