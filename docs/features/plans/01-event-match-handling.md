@@ -52,7 +52,7 @@ Hard-coded template, no AI. Same markup conventions as the existing
 🎪 **MIDWAY OF MADNESS**
 __(40 menit · 3 member + 1 random)__
 
-✅ Lolos. Cogliacci rugi bandar hari ini.
+✅ Lolos juga akhirnya.
 
 🎟️ **Badut Jowo**
 - **Andi** (Axe) — ☠️ 6 · ⚔️ 8k · 💉 5.4k
@@ -60,9 +60,9 @@ __(40 menit · 3 member + 1 random)__
 - **Cici** (Sniper) — ☠️ 4 · ⚔️ 11k · 💉 2.7k
 
 📜 **Catatan Belakang Panggung**
-🪦 **Langganan Respawn** — Axe (6×)
-🩹 **BPJS Karnaval** — Axe (5.4k heal)
-🔨 **Algojo Wahana** — Dazzle (12.2k dmg)
+🪦 **Hobi Mati** — Axe (6×)
+🩹 **Dokter Jaga** — Axe (5.4k heal)
+🔨 **Tukang Gebuk** — Dazzle (12.2k dmg)
 ```
 
 ### Rules
@@ -76,7 +76,7 @@ __(40 menit · 3 member + 1 random)__
   2. loss **and** duration < 10 min → `short_loss` pool
   3. duration > 45 min (any result) → `long` pool
   4. otherwise → `win` / `lose` pool
-- **Cast heading:** random from `Para Pemeran` / `Para Badut` / `Badut Jowo`.
+- **Cast heading:** random from the `cast_heading` pool.
 - **Cast lines:** members only, ordered by `player_slot`.
   `- **{member name}** ({hero}) — ☠️ {deaths} · ⚔️ {hero_damage} · 💉 {hero_healing}`
   Numbers use the same k-notation as `WeeklySummaryCommand::formatNumber()` (8k, 12.2k).
@@ -92,45 +92,66 @@ __(40 menit · 3 member + 1 random)__
 
 ### Line pools
 
-`{m}` = duration in minutes.
+`{m}` = duration in minutes. Generated with Gemini from a prompt that bans event lore
+names and aims for dry group-chat roasting; picked by the user.
 
 **win**
-- Lolos. Cogliacci rugi bandar hari ini.
-- Menang. Monsternya disuruh lembur besok.
-- Selamat sampai pintu keluar. Souvenir boleh dibawa pulang.
-- Menang tipis. Yang penting nggak jadi atraksi baru.
-- Menang. Ringmaster lagi ngitung ulang budget.
-- Beres. Bogg Shuggoth batal makan malam.
+- Lolos juga akhirnya.
+- Tumben bener mainnya.
+- Menang sih, tapi besok tetap kerja.
+- Keluar pasar malam dengan selamat.
+- Bisa tidur tenang malem ini.
+- Nggak jadi beban semua hari ini.
+- Menang tipis, yang penting kelar.
+- Lumayan, nggak sia-sia begadang.
+- Kok iso menang padahal mainnya gitu.
+- Cukup buat nutup malem ini.
+- Menang, tapi nggak usah sombong dulu.
+- Selamat sampai pintu keluar wahana.
 
 **lose**
-- Kalah. Silakan antre beli karcis lagi.
-- Rontok. Pertunjukan lanjut tanpa kalian.
-- Tumbang semua. Cogliacci nambah stok mayat.
-- Mati berjamaah. Ringmaster tepuk tangan pelan.
-- Kalah. Karcis nggak bisa di-refund.
-- Nggak kuat. Pulang aja, besok kerja.
+- Buang-buang waktu aja.
+- Udah malem malah kalah.
+- Nggak kaget sih kalau kalah.
+- Udah dibilangin jangan maksa.
+- Sia-sia begadang kalau ujungnya gini.
+- Mending tidur dari tadi.
+- Tiket hangus, pulang tangan kosong.
+- Rata lagi, wes biasa.
+- Salah siapa coba kalau gini.
+- Nggak ada yang beres mainnya.
+- Susah emang kalau skill pas-pasan.
+- Udah tua, refleks mulai lambat.
 
 **no_deaths** (win, 0 member deaths)
-- Nol kematian. Cogliacci salah setel tingkat kesulitan.
-- Nggak ada yang tumbang. Tim medis karnaval nganggur.
-- Zero death. Monster karnavalnya masih magang.
+- Nggak ada yang mati, tumben.
+- Bersih tanpa nyawa melayang.
+- Main aman semua, takut mati ya.
+- Nggak ada yang feed, tumben waras.
+- Kompak nggak ngasih nyawa gratisan.
+- Utuh semua sampai akhir.
+- Tumben nggak ada yang jadi beban.
 
 **short_loss** (loss, < 10 min)
-- Cuma {m} menit. Karcisnya belum sempat disobek.
-- {m} menit doang. Lebih lama loading-nya.
-- Baru {m} menit udah diusir.
+- Cuma {m} menit, ngapain aja tadi.
+- Baru {m} menit udah bubar.
+- {m} menit doang, lebih lama nyari match.
+- Nggak sampai sepuluh menit, cuma {m} menit.
+- {m} menit langsung pulang, cepet banget.
 
 **long** (> 45 min)
-- {m} menit di dalam. Satpam karnaval udah ganti shift.
-- {m} menit. Kalian nyasar atau betah?
-- {m} menit. Cogliacci aja udah ngantuk.
+- {m} menit, udah kayak lembur kantor.
+- Nyangkut {m} menit di satu game.
+- Awet bener sampai {m} menit.
+- Udah {m} menit, pinggang aman.
+- {m} menit main ginian doang.
 
-**cast heading**: Para Pemeran · Para Badut · Badut Jowo
+**cast heading**: Daftar Beban · Badut Jowo · Badut Pasar Malam · Tim Hore · Warga Lobi · Pemain Wahana
 
 **award titles**
-- 🪦 deaths: Tumbal Karnaval · Langganan Respawn · Karcis Terusan Mati
-- 🩹 healing: Petugas P3K · Tukang Tambal Nyawa · BPJS Karnaval
-- 🔨 damage: Tukang Gebuk · Algojo Wahana · Perusak Properti
+- 🪦 deaths: Langganan Kuburan · Hobi Mati · ATM Berjalan · Tukang Feed · Target Utama · Setor Nyawa · Duta Respawn
+- 🩹 healing: BPJS Keliling · Tukang Tambal · Dokter Jaga · Paling Peduli · Penjaga Nyawa
+- 🔨 damage: Paling Galak · Tukang Gebuk · Kerja Sendiri · Tulang Punggung · Carry Beneran · Tukang Pukul
 
 ## Work breakdown
 

@@ -118,13 +118,13 @@ test('renders the full midway message matching the plan example', function () {
     $members = mwmMembers();
     $match = mwmMatch($members, mwmExampleStats());
 
-    $picker = mwmPicker(['Badut Jowo', 'Langganan Respawn', 'BPJS Karnaval', 'Algojo Wahana']);
+    $picker = mwmPicker(['Badut Jowo', 'Hobi Mati', 'Dokter Jaga', 'Tukang Gebuk']);
 
     expect(mwmFormat($match, $members, $picker))->toBe(implode("\n", [
         '🎪 **MIDWAY OF MADNESS**',
         '__(40 menit · 3 member + 1 random)__',
         '',
-        '✅ Lolos. Cogliacci rugi bandar hari ini.',
+        '✅ Lolos juga akhirnya.',
         '',
         '🎟️ **Badut Jowo**',
         '- **Andi** (Axe) — ☠️ 6 · ⚔️ 8k · 💉 5.4k',
@@ -132,9 +132,9 @@ test('renders the full midway message matching the plan example', function () {
         '- **Cici** (Sniper) — ☠️ 4 · ⚔️ 11k · 💉 2.7k',
         '',
         '📜 **Catatan Belakang Panggung**',
-        '🪦 **Langganan Respawn** — Axe (6×)',
-        '🩹 **BPJS Karnaval** — Axe (5.4k heal)',
-        '🔨 **Algojo Wahana** — Dazzle (12.2k dmg)',
+        '🪦 **Hobi Mati** — Axe (6×)',
+        '🩹 **Dokter Jaga** — Axe (5.4k heal)',
+        '🔨 **Tukang Gebuk** — Dazzle (12.2k dmg)',
     ]));
 });
 
@@ -143,7 +143,7 @@ test('loss is prefixed with a cross and uses the lose pool', function () {
     $match = mwmMatch($members, mwmExampleStats(), [], 1, false);
 
     expect(mwmFormat($match, $members))
-        ->toContain("❌ Kalah. Silakan antre beli karcis lagi.\n")
+        ->toContain("❌ Buang-buang waktu aja.\n")
         ->not->toContain('✅');
 });
 
@@ -157,13 +157,13 @@ test('override precedence picks the right pool', function (?bool $won, int $dura
 
     expect(mwmFormat($match, $members))->toContain($expectedLine."\n");
 })->with([
-    'win with no deaths beats long' => [true, 3000, [0, 0, 0], '✅ Nol kematian. Cogliacci salah setel tingkat kesulitan.'],
-    'short loss' => [false, 480, [1, 2, 3], '❌ Cuma 8 menit. Karcisnya belum sempat disobek.'],
-    'long loss' => [false, 3000, [1, 2, 3], '❌ 50 menit di dalam. Satpam karnaval udah ganti shift.'],
-    'long win with deaths' => [true, 3000, [1, 0, 0], '✅ 50 menit di dalam. Satpam karnaval udah ganti shift.'],
-    'short win is a normal win' => [true, 480, [1, 0, 0], '✅ Lolos. Cogliacci rugi bandar hari ini.'],
-    'loss with no deaths is a normal loss' => [false, 1800, [0, 0, 0], '❌ Kalah. Silakan antre beli karcis lagi.'],
-    'normal win' => [true, 1800, [1, 2, 3], '✅ Lolos. Cogliacci rugi bandar hari ini.'],
+    'win with no deaths beats long' => [true, 3000, [0, 0, 0], '✅ Nggak ada yang mati, tumben.'],
+    'short loss' => [false, 480, [1, 2, 3], '❌ Cuma 8 menit, ngapain aja tadi.'],
+    'long loss' => [false, 3000, [1, 2, 3], '❌ 50 menit, udah kayak lembur kantor.'],
+    'long win with deaths' => [true, 3000, [1, 0, 0], '✅ 50 menit, udah kayak lembur kantor.'],
+    'short win is a normal win' => [true, 480, [1, 0, 0], '✅ Lolos juga akhirnya.'],
+    'loss with no deaths is a normal loss' => [false, 1800, [0, 0, 0], '❌ Buang-buang waktu aja.'],
+    'normal win' => [true, 1800, [1, 2, 3], '✅ Lolos juga akhirnya.'],
 ]);
 
 test('subtitle omits random part when every player is a member', function () {
@@ -189,9 +189,9 @@ test('awards name the hero, never the player, and fall back to hero id', functio
 
     expect($message)
         ->toContain('- **Andi** (Hero #999) — ☠️ 3 · ⚔️ 4k · 💉 500')
-        ->toContain('🪦 **Tumbal Karnaval** — Hero #999 (3×)')
-        ->toContain('🩹 **Petugas P3K** — Hero #999 (500 heal)')
-        ->toContain('🔨 **Tukang Gebuk** — Hero #999 (4k dmg)')
+        ->toContain('🪦 **Langganan Kuburan** — Hero #999 (3×)')
+        ->toContain('🩹 **BPJS Keliling** — Hero #999 (500 heal)')
+        ->toContain('🔨 **Paling Galak** — Hero #999 (4k dmg)')
         ->not->toContain('— Andi');
 });
 
@@ -201,7 +201,7 @@ test('an award is hidden when no member has a value above zero', function () {
 
     expect(mwmFormat($match, $members))
         ->toContain('📜 **Catatan Belakang Panggung**')
-        ->toContain('🔨 **Tukang Gebuk** — Dazzle (12.2k dmg)')
+        ->toContain('🔨 **Paling Galak** — Dazzle (12.2k dmg)')
         ->not->toContain('🪦')
         ->not->toContain('🩹');
 });
@@ -229,9 +229,9 @@ test('ties go to the first member in cast order', function () {
     $message = mwmFormat($match->fresh(), $members);
 
     expect($message)
-        ->toContain('🪦 **Tumbal Karnaval** — Sniper (5×)')
-        ->toContain('🩹 **Petugas P3K** — Sniper (700 heal)')
-        ->toContain('🔨 **Tukang Gebuk** — Sniper (9k dmg)')
+        ->toContain('🪦 **Langganan Kuburan** — Sniper (5×)')
+        ->toContain('🩹 **BPJS Keliling** — Sniper (700 heal)')
+        ->toContain('🔨 **Paling Galak** — Sniper (9k dmg)')
         ->and(strpos($message, '**Cici**'))->toBeLessThan(strpos($message, '**Budi**'))
         ->and(strpos($message, '**Budi**'))->toBeLessThan(strpos($message, '**Andi**'));
 });
