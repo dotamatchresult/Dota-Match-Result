@@ -34,6 +34,11 @@ class AnalyzeMatchWithAI implements ShouldQueue
      */
     public function handle(MatchAnalysisPipeline $pipeline, FonnteService $fonnte, TelegramService $telegram): void
     {
+        // Event/custom matches are never analyzed
+        if (! $this->dotaMatch->isGeneralMatch()) {
+            return;
+        }
+
         // Ensure match is parsed
         if ($this->dotaMatch->parse_status !== 'parsed') {
             Log::warning('Attempted to analyze unparsed match', [

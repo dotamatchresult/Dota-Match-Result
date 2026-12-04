@@ -60,6 +60,7 @@ function fakeBackfillApis(int $accountId, array $startTimes, bool $radiantWin = 
                 'start_time' => $startTimes[$id],
                 'duration' => 1800,
                 'radiant_win' => $radiantWin,
+                'game_mode' => 22,
                 'players' => [['account_id' => $accountId, 'player_slot' => 0, 'hero_id' => 1]],
             ]);
         },

@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\DataObjects\FantasyWeights;
 use App\Enums\DestinationType;
+use App\Enums\GameMode;
 use App\Models\Destination;
 use App\Models\DotaMatch;
 use App\Models\Hero;
@@ -11,6 +12,7 @@ use App\Models\Member;
 use App\Models\Reminder;
 use App\Services\FonnteService;
 use App\Services\HeroService;
+use App\Services\Notifications\MidwayOfMadnessMessage;
 use App\Services\TelegramService;
 use App\Support\SafeLog;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -59,13 +61,7 @@ class ProcessMatchNotification implements ShouldQueue
                 try {
                     $phoneNumber = Destination::targetForCode(Destination::CODE_WHATSAPP);
                     $message = $this->formatMessage($whatsappMembers, 'whatsapp');
-                    [$memberPlayers, $allMatchPlayers, $membersWon] = $this->buildMemberPlayers($whatsappMembers);
-                    $matchData = $this->dotaMatch->match_data;
-                    $ranking = $this->calculateFantasyRanking($matchData, $memberPlayers, $allMatchPlayers, 'whatsapp');
-                    $imagePath = null;
-                    if ($this->shouldSendChart($ranking, $membersWon)) {
-                        $imagePath = $this->generateChartImage($ranking, $this->dotaMatch->match_id, 'whatsapp');
-                    }
+                    $imagePath = $this->chartImageFor($whatsappMembers, 'whatsapp');
 
                     if ($imagePath) {
                         $whatsappSuccess = $fonnte->sendImage($phoneNumber, $imagePath, $message);
@@ -95,13 +91,7 @@ class ProcessMatchNotification implements ShouldQueue
             if ($telegramMembers->isNotEmpty()) {
                 try {
                     $message = $this->formatMessage($telegramMembers, 'telegram');
-                    [$memberPlayers, $allMatchPlayers, $membersWon] = $this->buildMemberPlayers($telegramMembers);
-                    $matchData = $this->dotaMatch->match_data;
-                    $ranking = $this->calculateFantasyRanking($matchData, $memberPlayers, $allMatchPlayers, 'telegram');
-                    $imagePath = null;
-                    if ($this->shouldSendChart($ranking, $membersWon)) {
-                        $imagePath = $this->generateChartImage($ranking, $this->dotaMatch->match_id, 'telegram');
-                    }
+                    $imagePath = $this->chartImageFor($telegramMembers, 'telegram');
 
                     if ($imagePath) {
                         $telegramSuccess = $telegram->sendPhoto($imagePath, $message);
@@ -171,8 +161,15 @@ class ProcessMatchNotification implements ShouldQueue
         $members = $members->keyBy('steam_id');
         $heroes = Hero::all()->keyBy('hero_id');
 
+        if ($this->dotaMatch->isMidwayOfMadness()) {
+            return $this->lateLabel().app(MidwayOfMadnessMessage::class)->format($this->dotaMatch, $members, $heroes, $type);
+        }
+
+        // Non-general matches (events, custom lobbies, ...) get no highlights, fantasy MVP or chart
+        $isGeneral = $this->dotaMatch->isGeneralMatch();
+
         $radiantWin = $matchData['radiant_win'] ?? false;
-        $gameMode = $this->getGameModeName($matchData['game_mode'] ?? null);
+        $gameMode = GameMode::nameFor($matchData['game_mode'] ?? null);
         $duration = $this->formatDuration($matchData['duration'] ?? 0);
         $radiantScore = $matchData['radiant_score'] ?? 0;
         $direScore = $matchData['dire_score'] ?? 0;
@@ -261,7 +258,7 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         // Add highlights
-        $highlights = $this->generateHighlights($matchData, $memberPlayers, $players);
+        $highlights = $isGeneral ? $this->generateHighlights($matchData, $memberPlayers, $players) : [];
         if (! empty($highlights)) {
             $message .= "\n🔥 Highlights\n";
             foreach ($highlights as $highlight) {
@@ -273,7 +270,7 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         // Add Fantasy MVP (only if 2+ members of same destination type)
-        $fantasyMVP = $this->generateFantasyMVP($matchData, $memberPlayers, $players, $type);
+        $fantasyMVP = $isGeneral ? $this->generateFantasyMVP($matchData, $memberPlayers, $players, $type) : null;
         if ($fantasyMVP) {
             if ($type === 'telegram') {
                 $fantasyMVP = TelegramService::escapeMarkdownPreserveFormatting($fantasyMVP);
@@ -288,6 +285,26 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         return trim($message);
+    }
+
+    /**
+     * Radar chart for a general match that meets the chart conditions; null otherwise
+     * (non-general matches never get a chart).
+     */
+    private function chartImageFor(Collection $platformMembers, string $destination): ?string
+    {
+        if (! $this->dotaMatch->isGeneralMatch()) {
+            return null;
+        }
+
+        [$memberPlayers, $allMatchPlayers, $membersWon] = $this->buildMemberPlayers($platformMembers);
+        $ranking = $this->calculateFantasyRanking($this->dotaMatch->match_data, $memberPlayers, $allMatchPlayers, $destination);
+
+        if (! $this->shouldSendChart($ranking, $membersWon)) {
+            return null;
+        }
+
+        return $this->generateChartImage($ranking, $this->dotaMatch->match_id, $destination);
     }
 
     /**
@@ -1116,41 +1133,6 @@ class ProcessMatchNotification implements ShouldQueue
         }
 
         return (string) $number;
-    }
-
-    /**
-     * Get game mode name from game mode ID
-     */
-    private function getGameModeName(?int $gameMode): string
-    {
-        $gameModes = [
-            0 => 'Unknown',
-            1 => 'All Pick',
-            2 => 'Captains Mode',
-            3 => 'Random Draft',
-            4 => 'Single Draft',
-            5 => 'All Random',
-            6 => 'Intro',
-            7 => 'The Diretide',
-            8 => 'Reverse Captains Mode',
-            9 => 'The Greeviling',
-            10 => 'Tutorial',
-            11 => 'Mid Only',
-            12 => 'Least Played',
-            13 => 'New Player Pool',
-            14 => 'Compendium Matchmaking',
-            15 => 'Custom',
-            16 => 'Captains Draft',
-            17 => 'Balanced Draft',
-            18 => 'Ability Draft',
-            19 => 'Event',
-            20 => 'All Random Death Match',
-            21 => '1v1 Mid',
-            22 => 'All Pick Ranked',
-            23 => 'Turbo',
-        ];
-
-        return $gameModes[$gameMode ?? 0] ?? 'Unknown';
     }
 
     /**

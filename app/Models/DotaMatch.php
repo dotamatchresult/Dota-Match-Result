@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\GameMode;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -117,7 +118,30 @@ class DotaMatch extends Model
     }
 
     /**
-     * Determine if the outcome was a win
+     * General (PvP) match: whitelisted game mode in a public/ranked lobby. Non-general
+     * matches (events, custom lobbies, ...) are kept out of stats, challenges and parsing.
+     */
+    public function isGeneralMatch(): bool
+    {
+        $matchData = $this->match_data ?? [];
+
+        return GameMode::isGeneral(
+            isset($matchData['game_mode']) ? (int) $matchData['game_mode'] : null,
+            isset($matchData['lobby_type']) ? (int) $matchData['lobby_type'] : null,
+        );
+    }
+
+    /**
+     * Midway of Madness event match (game_mode 19, Cosmic Chaos event).
+     */
+    public function isMidwayOfMadness(): bool
+    {
+        return (int) ($this->match_data['game_mode'] ?? -1) === GameMode::Event->value;
+    }
+
+    /**
+     * Determine if the outcome was a win. For custom/event games the first member's
+     * custom_game.winner decides; otherwise the member's side against radiant_win.
      */
     public static function matchOutcome(array $matchData, array $memberIds): string
     {
@@ -138,6 +162,12 @@ class DotaMatch extends Model
             $steamId = Member::convertAccountIdToSteamId($accountId);
 
             if ($members->has($steamId)) {
+                $customWinner = $player['custom_game']['winner'] ?? null;
+
+                if (is_bool($customWinner)) {
+                    return $customWinner ? 'Won' : 'Lost';
+                }
+
                 $playerSlot = $player['player_slot'] ?? 0;
                 $isRadiant = $playerSlot < 128;
 

@@ -2,6 +2,7 @@
 
 namespace App\Services\MatchIngestion;
 
+use App\Enums\GameMode;
 use App\Models\DotaMatch;
 use App\Models\MatchFetchAttempt;
 use App\Models\Member;
@@ -210,7 +211,8 @@ class MatchIngestService
                 'match_data' => $relevantData,
                 'members' => $matchMemberIds,
                 'data_source' => $dataSource,
-                'parse_status' => $outcome !== 'Lost' ? null : 'pending',
+                // Only lost general matches are parsed for AI analysis.
+                'parse_status' => $outcome === 'Lost' && GameMode::isGeneral($relevantData['game_mode'], $relevantData['lobby_type']) ? 'pending' : null,
             ]);
         } catch (UniqueConstraintViolationException) {
             $duplicate = true;
@@ -285,6 +287,8 @@ class MatchIngestService
                     'backpack_0' => $player['backpack_0'] ?? 0,
                     'backpack_1' => $player['backpack_1'] ?? 0,
                     'backpack_2' => $player['backpack_2'] ?? 0,
+                    // Event/custom games: {team, winner}; null for normal matches
+                    'custom_game' => $player['custom_game'] ?? null,
                 ]);
             }
 
@@ -299,6 +303,7 @@ class MatchIngestService
         $relevantData = [
             'radiant_win' => $matchDetails['radiant_win'] ?? false,
             'game_mode' => $matchDetails['game_mode'] ?? null,
+            'lobby_type' => $matchDetails['lobby_type'] ?? null,
             'duration' => $matchDetails['duration'] ?? null,
             'radiant_score' => $matchDetails['radiant_score'] ?? 0,
             'dire_score' => $matchDetails['dire_score'] ?? 0,

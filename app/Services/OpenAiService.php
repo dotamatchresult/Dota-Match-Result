@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\GameMode;
 use App\Models\Hero;
 use App\Models\Member;
 use Illuminate\Support\Facades\Log;
@@ -55,7 +56,7 @@ class OpenAiService
             $radiantScore = $matchData['radiant_score'] ?? 0;
             $direScore = $matchData['dire_score'] ?? 0;
             $duration = isset($matchData['duration']) ? round($matchData['duration'] / 60) : 'unknown';
-            $gameMode = $this->getGameModeName($matchData['game_mode'] ?? null);
+            $gameMode = GameMode::nameFor($matchData['game_mode'] ?? null);
 
             // Build user content with team context and member heroes
             $userContent = [];
@@ -184,7 +185,7 @@ class OpenAiService
     private function buildAnalysisPrompt(array $matchData, array $memberSteamIds): string
     {
         $duration = isset($matchData['duration']) ? round($matchData['duration'] / 60) : 'unknown';
-        $gameMode = $this->getGameModeName($matchData['game_mode'] ?? null);
+        $gameMode = GameMode::nameFor($matchData['game_mode'] ?? null);
         $radiantWin = $matchData['radiant_win'] ?? false;
 
         // Determine members' team
@@ -307,23 +308,5 @@ class OpenAiService
         $lastHero = array_pop($heroNames);
 
         return implode(', ', $heroNames).", dan {$lastHero}";
-    }
-
-    /**
-     * Get game mode name from ID
-     */
-    private function getGameModeName(?int $gameModeId): string
-    {
-        return match ($gameModeId) {
-            1 => 'All Pick',
-            2 => 'Captains Mode',
-            3 => 'Random Draft',
-            4 => 'Single Draft',
-            5 => 'All Random',
-            16 => 'Captains Draft',
-            22 => 'All Draft',
-            23 => 'Turbo',
-            default => 'Unknown Mode',
-        };
     }
 }

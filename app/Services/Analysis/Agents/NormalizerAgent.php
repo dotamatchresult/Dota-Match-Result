@@ -4,6 +4,7 @@ namespace App\Services\Analysis\Agents;
 
 use App\DataObjects\Analysis\NormalizedMatch;
 use App\DataObjects\Analysis\NormalizedPlayer;
+use App\Enums\GameMode;
 use App\Models\Hero;
 use App\Models\Member;
 
@@ -81,7 +82,7 @@ class NormalizerAgent
             memberTeam: $memberTeam ?? 'unknown',
             memberWon: $memberWon,
             duration: $matchData['duration'] ?? 0,
-            gameMode: $this->getGameModeName($matchData['game_mode'] ?? null),
+            gameMode: GameMode::nameFor($matchData['game_mode'] ?? null),
             radiantPlayers: $radiantPlayers,
             direPlayers: $direPlayers,
             teamfights: $matchData['teamfights'] ?? [],
@@ -90,20 +91,5 @@ class NormalizerAgent
             xpAdvantage: $matchData['radiant_xp_adv'] ?? [],
             heroIndexMap: $heroIndexMap,
         );
-    }
-
-    private function getGameModeName(?int $gameModeId): string
-    {
-        return match ($gameModeId) {
-            1 => 'All Pick',
-            2 => 'Captains Mode',
-            3 => 'Random Draft',
-            4 => 'Single Draft',
-            5 => 'All Random',
-            16 => 'Captains Draft',
-            22 => 'All Draft',
-            23 => 'Turbo',
-            default => 'Unknown Mode',
-        };
     }
 }

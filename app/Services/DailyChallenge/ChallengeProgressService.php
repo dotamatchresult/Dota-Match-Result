@@ -26,6 +26,11 @@ class ChallengeProgressService
      */
     public function processMatch(DotaMatch $match): void
     {
+        // Event/custom matches never count toward daily challenges
+        if (! $match->isGeneralMatch()) {
+            return;
+        }
+
         $memberIds = $match->members;
 
         if (empty($memberIds)) {

@@ -467,3 +467,172 @@ test('most picked hero includes win rate', function () {
     $this->artisan('matches:weekly-summary')
         ->assertSuccessful();
 });
+
+// --- Non-general (event) match exclusion ---
+
+function weeklyGeneralMatch(Member $member, int $dayOffset, bool $won = true): DotaMatch
+{
+    return DotaMatch::factory()->create([
+        'match_timestamp' => now()->subWeek()->startOfWeek()->addDays($dayOffset),
+        'members' => [$member->id],
+        'notified_at' => now(),
+        'match_data' => [
+            'radiant_win' => $won,
+            'game_mode' => 22,
+            'lobby_type' => 7,
+            'duration' => 1800,
+            'radiant_score' => 30,
+            'dire_score' => 20,
+            'players' => [[
+                'account_id' => (int) Member::convertSteamIdToAccountId($member->steam_id),
+                'player_slot' => 0,
+                'hero_id' => 52,
+                'kills' => 10,
+                'deaths' => 2,
+                'assists' => 5,
+                'hero_damage' => 20000,
+                'tower_damage' => 1000,
+            ]],
+        ],
+    ]);
+}
+
+function weeklyMidwayMatch(Member $member, int $dayOffset, bool $won): DotaMatch
+{
+    return DotaMatch::factory()
+        ->state([
+            'match_data' => ['players' => [['account_id' => (int) Member::convertSteamIdToAccountId($member->steam_id)]]],
+        ])
+        ->midwayOfMadness($won)
+        ->create([
+            'match_timestamp' => now()->subWeek()->startOfWeek()->addDays($dayOffset),
+            'members' => [$member->id],
+            'notified_at' => now(),
+        ]);
+}
+
+function captureWhatsAppMessages(): ArrayObject
+{
+    $sent = new ArrayObject;
+
+    mock(FonnteService::class)
+        ->shouldReceive('sendMessage')
+        ->andReturnUsing(function ($phone, $message) use ($sent) {
+            $sent[] = $message;
+
+            return true;
+        });
+
+    return $sent;
+}
+
+test('midway matches are excluded from stats and footnoted under team stats', function () {
+    $member = Member::factory()->create([
+        'steam_id' => '76561198012345678',
+        'name' => 'Andi',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+
+    weeklyGeneralMatch($member, 1, won: true);
+    weeklyMidwayMatch($member, 2, won: true);
+    weeklyMidwayMatch($member, 3, won: false);
+
+    $sent = captureWhatsAppMessages();
+
+    $this->artisan('matches:weekly-summary')->assertSuccessful();
+
+    expect($sent)->toHaveCount(3);
+
+    $overall = $sent[0];
+
+    expect($overall)
+        ->toContain('- Total Pertandingan: 1')
+        ->toContain('- Win / Lose: 1 / 0 (100% WR)')
+        ->toContain("- Rata-rata Durasi: 30 menit\n- 🎪 +2 laga Midway of Madness (1W/1L), tidak dihitung");
+});
+
+test('no midway footnote when the week has no midway matches', function () {
+    $member = Member::factory()->create([
+        'steam_id' => '76561198012345678',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+
+    weeklyGeneralMatch($member, 1);
+
+    // Other non-general mode (custom game): silently excluded, not footnoted
+    DotaMatch::factory()->create([
+        'match_timestamp' => now()->subWeek()->startOfWeek()->addDays(2),
+        'members' => [$member->id],
+        'notified_at' => now(),
+        'match_data' => ['radiant_win' => true, 'game_mode' => 15, 'duration' => 900, 'players' => []],
+    ]);
+
+    $sent = captureWhatsAppMessages();
+
+    $this->artisan('matches:weekly-summary')->assertSuccessful();
+
+    expect($sent[0])
+        ->toContain('- Total Pertandingan: 1')
+        ->not->toContain('🎪');
+});
+
+test('week with only non-general matches is treated as no matches', function () {
+    $member = Member::factory()->create([
+        'steam_id' => '76561198012345678',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+
+    weeklyMidwayMatch($member, 1, won: true);
+
+    mock(FonnteService::class)->shouldNotReceive('sendMessage');
+    mock(TelegramService::class)->shouldNotReceive('sendMessage');
+
+    $this->artisan('matches:weekly-summary')
+        ->expectsOutputToContain('No matches found for the week')
+        ->assertSuccessful();
+});
+
+test('destination with only midway matches is skipped while others still get a summary', function () {
+    $whatsappMember = Member::factory()->create([
+        'steam_id' => '76561198012345678',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+    $telegramMember = Member::factory()->create([
+        'steam_id' => '76561198012345679',
+        'destination' => DestinationType::Telegram,
+    ]);
+
+    weeklyMidwayMatch($whatsappMember, 1, won: true);
+    weeklyGeneralMatch($telegramMember, 2);
+
+    mock(FonnteService::class)->shouldNotReceive('sendMessage');
+    mock(TelegramService::class)->shouldReceive('sendMessage')->times(3)->andReturn(true);
+
+    $this->artisan('matches:weekly-summary')
+        ->expectsOutputToContain('No WhatsApp member matches found')
+        ->assertSuccessful();
+});
+
+test('midway footnote counts only the destination members matches', function () {
+    $whatsappMember = Member::factory()->create([
+        'steam_id' => '76561198012345678',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+    $telegramMember = Member::factory()->create([
+        'steam_id' => '76561198012345679',
+        'destination' => DestinationType::Telegram,
+    ]);
+
+    weeklyGeneralMatch($whatsappMember, 1);
+    weeklyMidwayMatch($whatsappMember, 2, won: false);
+    weeklyGeneralMatch($telegramMember, 3);
+    weeklyMidwayMatch($telegramMember, 4, won: true);
+    weeklyMidwayMatch($telegramMember, 5, won: true);
+
+    $sent = captureWhatsAppMessages();
+    mock(TelegramService::class)->shouldReceive('sendMessage')->andReturn(true);
+
+    $this->artisan('matches:weekly-summary')->assertSuccessful();
+
+    expect($sent[0])->toContain('- 🎪 +1 laga Midway of Madness (0W/1L), tidak dihitung');
+});

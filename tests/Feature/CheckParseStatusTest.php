@@ -156,3 +156,24 @@ it('dispatches RetryMatchParse when re-fetching parsed match details fails', fun
     Queue::assertPushed(RetryMatchParse::class);
     Queue::assertNotPushed(AnalyzeMatchWithAI::class);
 });
+
+it('bails out for non-general matches without calling OpenDota and clears parse_status', function () {
+    Queue::fake();
+
+    $match = DotaMatch::factory()->midwayOfMadness()->create([
+        'parse_job_id' => 'job-event',
+        'parse_status' => 'parsing',
+    ]);
+
+    $parseService = Mockery::mock(OpenDotaParseService::class);
+    $parseService->shouldNotReceive('checkParseStatus');
+
+    $steamApi = Mockery::mock(SteamApiService::class);
+    $steamApi->shouldNotReceive('getMatchDetails');
+
+    (new CheckParseStatus($match))->handle($parseService, $steamApi);
+
+    expect($match->refresh()->parse_status)->toBeNull();
+
+    Queue::assertNothingPushed();
+});

@@ -51,6 +51,7 @@ test('progress is persisted when a qualifying match is processed', function () {
         'match_id' => '9000000001',
         'match_data' => [
             'radiant_win' => true,
+            'game_mode' => 22,
             'players' => [
                 [
                     'account_id' => $accountId,
@@ -102,6 +103,7 @@ test('progress event is created when progress is applied', function () {
         'match_id' => '9000000002',
         'match_data' => [
             'radiant_win' => true,
+            'game_mode' => 22,
             'players' => [
                 [
                     'account_id' => $accountId,
@@ -158,6 +160,7 @@ test('completion is detected when progress meets requirement', function () {
         'match_id' => '9000000003',
         'match_data' => [
             'radiant_win' => true,
+            'game_mode' => 22,
             'players' => [
                 [
                     'account_id' => $accountId,
@@ -217,6 +220,7 @@ test('completion notification is queued when challenge is completed', function (
         'match_id' => '9000000004',
         'match_data' => [
             'radiant_win' => true,
+            'game_mode' => 22,
             'players' => [
                 [
                     'account_id' => $accountId,
@@ -271,6 +275,7 @@ test('duplicate processing is skipped', function () {
         'match_id' => '9000000005',
         'match_data' => [
             'radiant_win' => true,
+            'game_mode' => 22,
             'players' => [
                 [
                     'account_id' => $accountId,
@@ -305,4 +310,58 @@ test('duplicate processing is skipped', function () {
         ->count();
 
     expect($progressEvents)->toBe(1);
+});
+
+// --- Non-general Matches Skipped ---
+
+test('non-general matches do not count toward challenges', function () {
+    $member = Member::factory()->create([
+        'steam_id' => '76561197960265729',
+        'destination' => DestinationType::WhatsApp,
+    ]);
+    $accountId = Member::convertSteamIdToAccountId($member->steam_id);
+
+    $challenge = Challenge::factory()->create([
+        'code' => 'hero_win',
+        'configuration' => ['hero_id' => 14],
+        'base_requirement' => 1,
+    ]);
+
+    $destinationChallenge = DestinationChallenge::factory()->create([
+        'destination_id' => $this->destination->id,
+        'challenge_id' => $challenge->id,
+        'status' => 'active',
+        'current_requirement' => 1,
+        'current_progress' => 0,
+        'progress_data' => null,
+    ]);
+
+    $dotaMatch = DotaMatch::create([
+        'match_id' => '9000000099',
+        'match_data' => [
+            'radiant_win' => true,
+            'game_mode' => 19,
+            'lobby_type' => 12,
+            'players' => [
+                [
+                    'account_id' => $accountId,
+                    'player_slot' => 0,
+                    'hero_id' => 14,
+                    'kills' => 5,
+                    'deaths' => 0,
+                    'assists' => 10,
+                    'custom_game' => ['team' => 2, 'winner' => true],
+                ],
+            ],
+        ],
+        'members' => [$member->id],
+    ]);
+
+    app(ChallengeProgressService::class)->processMatch($dotaMatch);
+
+    $destinationChallenge->refresh();
+
+    expect($destinationChallenge->current_progress)->toBe(0)
+        ->and($destinationChallenge->status)->toBe('active')
+        ->and(ChallengeEvent::query()->where('match_id', $dotaMatch->id)->count())->toBe(0);
 });

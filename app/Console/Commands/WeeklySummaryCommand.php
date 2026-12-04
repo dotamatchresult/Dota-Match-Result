@@ -67,7 +67,8 @@ class WeeklySummaryCommand extends Command
             ->orderBy('match_timestamp', 'desc')
             ->get();
 
-        if ($matches->isEmpty()) {
+        // Event/custom matches never count toward weekly stats (Midway is only footnoted)
+        if ($matches->filter(fn (DotaMatch $match) => $match->isGeneralMatch())->isEmpty()) {
             $this->info('No matches found for the week. Skipping...');
 
             return self::SUCCESS;
@@ -86,11 +87,13 @@ class WeeklySummaryCommand extends Command
         if ($whatsappMembers->isNotEmpty()) {
             $this->info("Generating WhatsApp summary for {$whatsappMembers->count()} members...");
 
-            $whatsappMatches = $this->filterMatchesForMembers($matches, $whatsappMembers);
+            $whatsappAllMatches = $this->filterMatchesForMembers($matches, $whatsappMembers);
+            $whatsappMatches = $whatsappAllMatches->filter(fn (DotaMatch $match) => $match->isGeneralMatch());
+            $whatsappMidway = $whatsappAllMatches->filter(fn (DotaMatch $match) => $match->isMidwayOfMadness());
 
             if ($whatsappMatches->isNotEmpty()) {
                 $messages = [
-                    $this->formatOverallSummary($whatsappMatches, $whatsappMembers, $heroService, $startDate, $endDate),
+                    $this->formatOverallSummary($whatsappMatches, $whatsappMembers, $heroService, $startDate, $endDate, $whatsappMidway),
                     $this->formatWeeklyAwards($whatsappMatches, $whatsappMembers, $heroService),
                     $this->formatMemberSummaries($whatsappMatches, $whatsappMembers, $heroService),
                 ];
@@ -105,11 +108,13 @@ class WeeklySummaryCommand extends Command
         if ($telegramMembers->isNotEmpty()) {
             $this->info("Generating Telegram summary for {$telegramMembers->count()} members...");
 
-            $telegramMatches = $this->filterMatchesForMembers($matches, $telegramMembers);
+            $telegramAllMatches = $this->filterMatchesForMembers($matches, $telegramMembers);
+            $telegramMatches = $telegramAllMatches->filter(fn (DotaMatch $match) => $match->isGeneralMatch());
+            $telegramMidway = $telegramAllMatches->filter(fn (DotaMatch $match) => $match->isMidwayOfMadness());
 
             if ($telegramMatches->isNotEmpty()) {
                 $messages = [
-                    $this->formatOverallSummary($telegramMatches, $telegramMembers, $heroService, $startDate, $endDate),
+                    $this->formatOverallSummary($telegramMatches, $telegramMembers, $heroService, $startDate, $endDate, $telegramMidway),
                     $this->formatWeeklyAwards($telegramMatches, $telegramMembers, $heroService),
                     $this->formatMemberSummaries($telegramMatches, $telegramMembers, $heroService),
                 ];
@@ -153,7 +158,7 @@ class WeeklySummaryCommand extends Command
     /**
      * Format the overall weekly summary message
      */
-    private function formatOverallSummary(Collection $matches, Collection $members, HeroService $heroService, Carbon $startDate, Carbon $endDate): string
+    private function formatOverallSummary(Collection $matches, Collection $members, HeroService $heroService, Carbon $startDate, Carbon $endDate, ?Collection $midwayMatches = null): string
     {
         $memberIds = $members->pluck('id')->toArray();
 
@@ -235,7 +240,9 @@ class WeeklySummaryCommand extends Command
         $message .= "📈 Statistik Tim\n";
         $message .= "- Total Pertandingan: {$totalMatches}\n";
         $message .= "- Win / Lose: {$wins} / {$losses} ({$winRate}% WR)\n";
-        $message .= "- Rata-rata Durasi: {$this->formatDuration($avgDuration)}\n\n";
+        $message .= "- Rata-rata Durasi: {$this->formatDuration($avgDuration)}\n";
+        $message .= $this->formatMidwayFootnote($midwayMatches ?? collect());
+        $message .= "\n";
 
         $message .= "⚔️ Statistik Pertempuran\n";
         $message .= "- Avg. K/D/A: {$avgKills} / {$avgDeaths} / {$avgAssists}\n";
@@ -256,6 +263,23 @@ class WeeklySummaryCommand extends Command
         }
 
         return trim($message);
+    }
+
+    /**
+     * Team Stats footnote for Midway of Madness matches, which are excluded from every stat.
+     */
+    private function formatMidwayFootnote(Collection $midwayMatches): string
+    {
+        $count = $midwayMatches->count();
+
+        if ($count === 0) {
+            return '';
+        }
+
+        $wins = $midwayMatches->filter(fn (DotaMatch $match) => $match->outcome === 'Won')->count();
+        $losses = $count - $wins;
+
+        return "- 🎪 +{$count} laga Midway of Madness ({$wins}W/{$losses}L), tidak dihitung\n";
     }
 
     /**

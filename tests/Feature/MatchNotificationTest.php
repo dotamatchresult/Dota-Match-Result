@@ -812,3 +812,158 @@ test('sendMessage is used when only one member is in the match', function () {
     $job = new ProcessMatchNotification($dotaMatch);
     $job->handle(app(FonnteService::class), app(TelegramService::class), app(\App\Services\HeroService::class));
 });
+
+// ---------------------------------------------------------------------------
+// Non-general / Midway of Madness routing
+// ---------------------------------------------------------------------------
+
+test('general match still gets highlights and fantasy MVP', function () {
+    $dotaMatch = makeChartEligibleMatch(['radiant_win' => false]);
+
+    $sentMessage = null;
+    mock(FonnteService::class)
+        ->shouldReceive('sendMessage')->once()
+        ->withArgs(function ($phone, $message) use (&$sentMessage) {
+            $sentMessage = $message;
+
+            return true;
+        })
+        ->andReturn(true);
+
+    mock(TelegramService::class)->shouldReceive('sendMessage')->andReturn(true);
+
+    (new ProcessMatchNotification($dotaMatch))->handle(app(FonnteService::class), app(TelegramService::class), app(HeroService::class));
+
+    expect($sentMessage)->toContain('🔥 Highlights')->toContain(' pts)__');
+});
+
+test('other non-general match uses the normal template without MVP, highlights or chart', function () {
+    // Chart-eligible stats, but in a practice lobby (lobby_type 1) → non-general
+    $dotaMatch = makeChartEligibleMatch(['lobby_type' => 1]);
+
+    $sentMessage = null;
+    mock(FonnteService::class)
+        ->shouldReceive('sendImage')->never()
+        ->shouldReceive('sendMessage')->once()
+        ->withArgs(function ($phone, $message) use (&$sentMessage) {
+            $sentMessage = $message;
+
+            return true;
+        })
+        ->andReturn(true);
+
+    mock(TelegramService::class)
+        ->shouldReceive('sendPhoto')->never()
+        ->shouldReceive('sendMessage')->andReturn(true);
+
+    (new ProcessMatchNotification($dotaMatch))->handle(app(FonnteService::class), app(TelegramService::class), app(HeroService::class));
+
+    expect($sentMessage)
+        ->toContain('🕹️ **Turbo**')
+        ->toContain('**Kudog** __(Shadow Fiend | Lv. 25)__ - 14/1/12')
+        ->toContain('> Match Detail opendota.com/matches/')
+        ->not->toContain('Highlights')
+        ->not->toContain(' pts)__')
+        ->and($dotaMatch->fresh()->notified_at)->not->toBeNull();
+});
+
+/**
+ * Midway match for two WhatsApp members that would be chart-eligible if it were general.
+ */
+function makeMidwayNotificationMatch(bool $won = true): DotaMatch
+{
+    \App\Models\Hero::firstOrCreate(['hero_id' => 2], ['name' => 'npc_dota_hero_axe', 'localized_name' => 'Axe']);
+    \App\Models\Hero::firstOrCreate(['hero_id' => 50], ['name' => 'npc_dota_hero_dazzle', 'localized_name' => 'Dazzle']);
+    \App\Models\Setting::updateOrCreate(
+        ['key' => 'fonnte_phone_number'],
+        ['value' => '628111000000', 'type' => 'string', 'label' => 'Fonnte Phone Number'],
+    );
+
+    $andi = Member::factory()->create(['steam_id' => '76561198300000201', 'name' => 'Andi']);
+    $budi = Member::factory()->create(['steam_id' => '76561198300000202', 'name' => 'Budi']);
+
+    $player = fn (?string $steamId, int $slot, int $heroId, int $deaths, int $damage, int $healing) => [
+        'account_id' => $steamId ? (int) ($steamId - 76561197960265728) : null,
+        'player_slot' => $slot,
+        'hero_id' => $heroId,
+        'kills' => 0, 'deaths' => $deaths, 'assists' => 0,
+        'hero_damage' => $damage, 'hero_healing' => $healing,
+        'net_worth' => 18000, 'gold_per_min' => 680, 'xp_per_min' => 780, 'last_hits' => 160, 'level' => 25,
+        'custom_game' => ['team' => 2, 'winner' => $won],
+    ];
+
+    return DotaMatch::factory()->create([
+        'members' => [$andi->id, $budi->id],
+        'match_data' => [
+            'radiant_win' => false,
+            'game_mode' => 19,
+            'lobby_type' => 12,
+            'duration' => 2400,
+            'radiant_score' => 0,
+            'dire_score' => 17,
+            'players' => [
+                $player('76561198300000201', 0, 2, 6, 8000, 5400),
+                $player('76561198300000202', 1, 50, 0, 12234, 1300),
+                $player(null, 2, 1, 3, 5000, 0),
+                $player(null, 3, 1, 3, 5000, 0),
+            ],
+        ],
+        'match_timestamp' => now(),
+        'notified_at' => null,
+    ]);
+}
+
+test('midway match sends the midway message without chart and marks notified', function () {
+    $dotaMatch = makeMidwayNotificationMatch();
+
+    $sentMessage = null;
+    mock(FonnteService::class)
+        ->shouldReceive('sendImage')->never()
+        ->shouldReceive('sendMessage')->once()
+        ->withArgs(function ($phone, $message) use (&$sentMessage) {
+            $sentMessage = $message;
+
+            return true;
+        })
+        ->andReturn(true);
+
+    mock(TelegramService::class)
+        ->shouldReceive('sendPhoto')->never()
+        ->shouldReceive('sendMessage')->andReturn(true);
+
+    (new ProcessMatchNotification($dotaMatch))->handle(app(FonnteService::class), app(TelegramService::class), app(HeroService::class));
+
+    expect($sentMessage)
+        ->toStartWith("🎪 **MIDWAY OF MADNESS**\n__(40 menit · 2 member + 2 random)__\n\n✅ ")
+        ->toContain('- **Andi** (Axe) — ☠️ 6 · ⚔️ 8k · 💉 5.4k')
+        ->toContain('- **Budi** (Dazzle) — ☠️ 0 · ⚔️ 12.2k · 💉 1.3k')
+        ->toContain('📜 **Catatan Belakang Panggung**')
+        ->not->toContain('🕹️')
+        ->not->toContain('Highlights')
+        ->not->toContain(' pts)__')
+        ->not->toContain('opendota.com')
+        ->and($dotaMatch->fresh()->notified_at)->not->toBeNull();
+});
+
+test('late midway notification keeps the late label', function () {
+    $dotaMatch = makeMidwayNotificationMatch(false);
+
+    $sentMessage = null;
+    mock(FonnteService::class)
+        ->shouldReceive('sendMessage')->once()
+        ->withArgs(function ($phone, $message) use (&$sentMessage) {
+            $sentMessage = $message;
+
+            return true;
+        })
+        ->andReturn(true);
+
+    mock(TelegramService::class)->shouldReceive('sendMessage')->andReturn(true);
+
+    (new ProcessMatchNotification($dotaMatch, late: true))->handle(app(FonnteService::class), app(TelegramService::class), app(HeroService::class));
+
+    expect($sentMessage)
+        ->toStartWith('⏰ __Notifikasi telat')
+        ->toContain("\n\n🎪 **MIDWAY OF MADNESS**\n")
+        ->toContain("\n\n❌ ");
+});

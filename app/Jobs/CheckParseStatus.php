@@ -26,6 +26,16 @@ class CheckParseStatus implements ShouldQueue
      */
     public function handle(OpenDotaParseService $parseService, SteamApiService $steamApi, ?OpenDotaClient $client = null): void
     {
+        // Event/custom matches are never parsed; clear a stale 'parsing' status so the
+        // scheduled check stops picking the match up.
+        if (! $this->dotaMatch->isGeneralMatch()) {
+            if ($this->dotaMatch->parse_status !== null) {
+                $this->dotaMatch->update(['parse_status' => null]);
+            }
+
+            return;
+        }
+
         $client ??= app(OpenDotaClient::class);
 
         // OpenDota quota exhausted or circuit open: leave the match 'parsing' and let the
@@ -80,6 +90,7 @@ class CheckParseStatus implements ShouldQueue
                 'match_id' => $matchDetails['match_id'] ?? null,
                 'radiant_win' => $matchDetails['radiant_win'] ?? false,
                 'game_mode' => $matchDetails['game_mode'] ?? null,
+                'lobby_type' => $matchDetails['lobby_type'] ?? null,
                 'duration' => $matchDetails['duration'] ?? null,
                 'radiant_score' => $matchDetails['radiant_score'] ?? 0,
                 'dire_score' => $matchDetails['dire_score'] ?? 0,
@@ -110,6 +121,7 @@ class CheckParseStatus implements ShouldQueue
                         // Required by NormalizerAgent for objective participation
                         'roshan_kills' => $player['roshan_kills'] ?? 0,
                         'runes' => $player['runes'] ?? [],
+                        'custom_game' => $player['custom_game'] ?? null,
                     ];
                 }, $matchDetails['players'] ?? []),
             ];
