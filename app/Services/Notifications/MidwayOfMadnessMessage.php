@@ -108,10 +108,24 @@ class MidwayOfMadnessMessage
         $message .= "__({$subtitle})__\n\n";
         $message .= ($won ? '✅ ' : '❌ ').$this->resultLine($won, $minutes, $cast)."\n\n";
 
+        // OpenDota often reports hero_damage as 0 for every player in this mostly-PvE mode,
+        // so a stat column is shown only when some member has a value for it.
+        $showDamage = max(array_column($cast, 'hero_damage')) > 0;
+        $showHealing = max(array_column($cast, 'hero_healing')) > 0;
+
         $message .= '🎟️ **'.$this->pick('cast_heading')."**\n";
         foreach ($cast as $row) {
-            $message .= "- **{$row['name']}** ({$row['hero']}) — ☠️ {$row['deaths']} · ⚔️ ".self::formatNumber($row['hero_damage'])
-                .' · 💉 '.self::formatNumber($row['hero_healing'])."\n";
+            $stats = ["☠️ {$row['deaths']}"];
+
+            if ($showDamage) {
+                $stats[] = '⚔️ '.self::formatNumber($row['hero_damage']);
+            }
+
+            if ($showHealing) {
+                $stats[] = '💉 '.self::formatNumber($row['hero_healing']);
+            }
+
+            $message .= "- **{$row['name']}** ({$row['hero']}) — ".implode(' · ', $stats)."\n";
         }
 
         $awards = array_filter([
@@ -213,7 +227,7 @@ class MidwayOfMadnessMessage
         $pool = match (true) {
             $won && $totalDeaths === 0 => 'no_deaths',
             ! $won && $minutes < 10 => 'short_loss',
-            $minutes > 45 => 'long',
+            $minutes > 60 => 'long',
             default => $won ? 'win' : 'lose',
         };
 

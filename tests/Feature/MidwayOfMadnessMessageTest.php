@@ -157,10 +157,11 @@ test('override precedence picks the right pool', function (?bool $won, int $dura
 
     expect(mwmFormat($match, $members))->toContain($expectedLine."\n");
 })->with([
-    'win with no deaths beats long' => [true, 3000, [0, 0, 0], '✅ Nggak ada yang mati, tumben.'],
+    'win with no deaths beats long' => [true, 3900, [0, 0, 0], '✅ Nggak ada yang mati, tumben.'],
     'short loss' => [false, 480, [1, 2, 3], '❌ Cuma 8 menit, ngapain aja tadi.'],
-    'long loss' => [false, 3000, [1, 2, 3], '❌ 50 menit, udah kayak lembur kantor.'],
-    'long win with deaths' => [true, 3000, [1, 0, 0], '✅ 50 menit, udah kayak lembur kantor.'],
+    'long loss' => [false, 3900, [1, 2, 3], '❌ 65 menit, udah kayak lembur kantor.'],
+    'long win with deaths' => [true, 3900, [1, 0, 0], '✅ 65 menit, udah kayak lembur kantor.'],
+    '50 minutes is not long yet' => [false, 3000, [1, 2, 3], '❌ Buang-buang waktu aja.'],
     'short win is a normal win' => [true, 480, [1, 0, 0], '✅ Lolos juga akhirnya.'],
     'loss with no deaths is a normal loss' => [false, 1800, [0, 0, 0], '❌ Buang-buang waktu aja.'],
     'normal win' => [true, 1800, [1, 2, 3], '✅ Lolos juga akhirnya.'],
@@ -214,7 +215,17 @@ test('the backstage section is hidden when all awards are hidden', function () {
 
     expect($message)
         ->not->toContain('Catatan Belakang Panggung')
-        ->toEndWith('- **Cici** (Sniper) — ☠️ 0 · ⚔️ 0 · 💉 0');
+        ->toEndWith('- **Cici** (Sniper) — ☠️ 0');
+});
+
+test('damage column is hidden when no member has hero damage', function () {
+    $members = mwmMembers();
+    $match = mwmMatch($members, [[2, 6, 0, 5400], [50, 0, 0, 0], [35, 4, 0, 2700]]);
+
+    expect(mwmFormat($match, $members))
+        ->not->toContain('⚔️')
+        ->toContain('- **Andi** (Axe) — ☠️ 6 · 💉 5.4k')
+        ->toContain('- **Budi** (Dazzle) — ☠️ 0 · 💉 0');
 });
 
 test('ties go to the first member in cast order', function () {
